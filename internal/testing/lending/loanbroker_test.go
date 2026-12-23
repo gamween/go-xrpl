@@ -791,3 +791,45 @@ func TestLoanBrokerCoverClawbackRoundsToAssetPrecision(t *testing.T) {
 		}
 	}
 }
+
+func TestLoanBrokerSetPrivateDomainRequiresLendingV13(t *testing.T) {
+	const loanBrokerPrivate uint32 = 0x00010000
+	domain := strings.Repeat("0", 63) + "1"
+	cases := []struct {
+		amendment string
+		private   string
+		domain    string
+	}{
+		{"", "temINVALID_FLAG", "temDISABLED"},
+		{"fixLendingProtocolV1_2", "temINVALID_FLAG", "temDISABLED"},
+		{"LendingProtocolV1_3", "tesSUCCESS", "temINVALID"},
+	}
+	for _, c := range cases {
+		t.Run("enabled="+c.amendment, func(t *testing.T) {
+			env := newLendingEnv(t)
+			if c.amendment != "" {
+				env.EnableFeature(c.amendment)
+				env.Close()
+			}
+			owner := jtx.NewAccount("owner")
+			env.FundAmount(owner, 10_000_000_000)
+			vaultSeq := env.Seq(owner)
+			create := vault.NewVaultCreate(owner.Address, tx.Asset{Currency: "XRP"})
+			create.Common.Fee = reserveIncrement
+			jtx.RequireTxSuccess(t, env.Submit(create))
+			vid := vaultID(owner, vaultSeq)
+
+			withDomain := lending.NewLoanBrokerSet(owner.Address, vid)
+			withDomain.DomainID = &domain
+			if got := env.Submit(withDomain).Code; got != c.domain {
+				t.Errorf("DomainID result = %s, want %s", got, c.domain)
+			}
+
+			private := lending.NewLoanBrokerSet(owner.Address, vid)
+			private.SetFlags(loanBrokerPrivate)
+			if got := env.Submit(private).Code; got != c.private {
+				t.Errorf("private result = %s, want %s", got, c.private)
+			}
+		})
+	}
+}

@@ -8,9 +8,9 @@ import (
 	"github.com/LeJamon/go-xrpl/keylet"
 )
 
-// FixedPrecision reports whether the vault uses the LendingProtocolV1_3
-// accounting rails. Existing vaults keep their encoded version and never
-// migrate when the amendment is enabled.
+// FixedPrecision reports whether the vault uses the fixed-precision accounting
+// rails. Existing vaults keep their encoded version and never migrate when an
+// amendment is enabled.
 func (v *VaultLending) FixedPrecision() bool {
 	return v != nil && v.LEVersion == VaultVersionFixedPrecision
 }
@@ -18,15 +18,14 @@ func (v *VaultLending) FixedPrecision() bool {
 // DefaultVaultVersion selects the version written by VaultCreate. The version
 // is chosen once at creation and is not changed when amendments later enable.
 func DefaultVaultVersion(rules *amendment.Rules) uint8 {
-	if rules != nil && rules.Enabled(amendment.FeatureLendingProtocolV1_1) &&
-		rules.Enabled(amendment.FeatureLendingProtocolV1_3) &&
-		rules.Enabled(amendment.FeatureFixCleanup3_4_0) {
+	if rules == nil || !rules.Enabled(amendment.FeatureLendingProtocolV1_1) {
+		return 0
+	}
+	if rules.Enabled(amendment.FeatureFixCleanup3_4_0) &&
+		(rules.Enabled(amendment.FeatureFixLendingProtocolV1_2) || rules.Enabled(amendment.FeatureLendingProtocolV1_3)) {
 		return VaultVersionFixedPrecision
 	}
-	if rules != nil && rules.Enabled(amendment.FeatureLendingProtocolV1_1) {
-		return VaultVersionCashBasis
-	}
-	return 0
+	return VaultVersionCashBasis
 }
 
 // AssetsTotalNumber returns the total used by lending calculations. Fixed

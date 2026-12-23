@@ -33,25 +33,34 @@ func precisionVaultIDHex() string {
 	return hex.EncodeToString(id[:])
 }
 
-func TestDefaultVaultVersionFixedPrecisionRequiresFinalAmendments(t *testing.T) {
-	rules := amendment.NewRulesBuilder().
-		FromPreset(amendment.PresetAllSupported).
-		Enable(amendment.FeatureLendingProtocolV1_1).
-		Enable(amendment.FeatureLendingProtocolV1_3).
-		Enable(amendment.FeatureFixCleanup3_4_0).
-		Build()
-	if got := DefaultVaultVersion(rules); got != VaultVersionFixedPrecision {
-		t.Fatalf("DefaultVaultVersion() = %d, want fixed precision %d", got, VaultVersionFixedPrecision)
+func TestDefaultVaultVersion(t *testing.T) {
+	v11 := amendment.FeatureLendingProtocolV1_1
+	cleanup := amendment.FeatureFixCleanup3_4_0
+	fix := amendment.FeatureFixLendingProtocolV1_2
+	v13 := amendment.FeatureLendingProtocolV1_3
+	cases := []struct {
+		name    string
+		enabled [][32]byte
+		want    uint8
+	}{
+		{"none", nil, 0},
+		{"without LendingProtocolV1_1", [][32]byte{cleanup, fix, v13}, 0},
+		{"LendingProtocolV1_1 alone", [][32]byte{v11}, VaultVersionCashBasis},
+		{"without fixLendingProtocolV1_2 and LendingProtocolV1_3", [][32]byte{v11, cleanup}, VaultVersionCashBasis},
+		{"without fixCleanup3_4_0", [][32]byte{v11, fix, v13}, VaultVersionCashBasis},
+		{"fixLendingProtocolV1_2", [][32]byte{v11, cleanup, fix}, VaultVersionFixedPrecision},
+		{"LendingProtocolV1_3", [][32]byte{v11, cleanup, v13}, VaultVersionFixedPrecision},
+		{"both", [][32]byte{v11, cleanup, fix, v13}, VaultVersionFixedPrecision},
 	}
-
-	withoutV13 := amendment.NewRulesBuilder().
-		FromPreset(amendment.PresetAllSupported).
-		Enable(amendment.FeatureLendingProtocolV1_1).
-		Disable(amendment.FeatureLendingProtocolV1_3).
-		Enable(amendment.FeatureFixCleanup3_4_0).
-		Build()
-	if got := DefaultVaultVersion(withoutV13); got != VaultVersionCashBasis {
-		t.Fatalf("without LendingProtocolV1_3, DefaultVaultVersion() = %d, want cash basis %d", got, VaultVersionCashBasis)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := DefaultVaultVersion(amendment.NewRules(c.enabled)); got != c.want {
+				t.Fatalf("DefaultVaultVersion() = %d, want %d", got, c.want)
+			}
+		})
+	}
+	if got := DefaultVaultVersion(nil); got != 0 {
+		t.Fatalf("DefaultVaultVersion(nil) = %d, want 0", got)
 	}
 }
 
