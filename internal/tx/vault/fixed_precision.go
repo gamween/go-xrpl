@@ -8,9 +8,9 @@ import (
 	"github.com/LeJamon/go-xrpl/keylet"
 )
 
-// FixedPrecision reports whether the vault uses the LendingProtocolV1_2
-// accounting rails. Existing vaults keep their encoded version and never
-// migrate when the amendment is enabled.
+// FixedPrecision reports whether the vault uses the fixed-precision accounting
+// rails. Existing vaults keep their encoded version and never migrate when an
+// amendment is enabled.
 func (v *VaultLending) FixedPrecision() bool {
 	return v != nil && v.LEVersion == VaultVersionFixedPrecision
 }
@@ -18,15 +18,14 @@ func (v *VaultLending) FixedPrecision() bool {
 // DefaultVaultVersion selects the version written by VaultCreate. The version
 // is chosen once at creation and is not changed when amendments later enable.
 func DefaultVaultVersion(rules *amendment.Rules) uint8 {
-	if rules != nil && rules.Enabled(amendment.FeatureLendingProtocolV1_1) &&
-		rules.Enabled(amendment.FeatureLendingProtocolV1_2) &&
-		rules.Enabled(amendment.FeatureFixCleanup3_4_0) {
+	if rules == nil || !rules.Enabled(amendment.FeatureLendingProtocolV1_1) {
+		return 0
+	}
+	if rules.Enabled(amendment.FeatureFixCleanup3_4_0) &&
+		(rules.Enabled(amendment.FeatureFixLendingProtocolV1_2) || rules.Enabled(amendment.FeatureLendingProtocolV1_3)) {
 		return VaultVersionFixedPrecision
 	}
-	if rules != nil && rules.Enabled(amendment.FeatureLendingProtocolV1_1) {
-		return VaultVersionCashBasis
-	}
-	return 0
+	return VaultVersionCashBasis
 }
 
 // AssetsTotalNumber returns the total used by lending calculations. Fixed
@@ -204,13 +203,8 @@ func IsOnVaultBaseGrid(v *VaultLending, value state.XRPLNumber, rules *amendment
 
 // IsOnAssetBaseGrid validates a value against an asset's 16-digit form and an
 // explicit decimal grid. It is shared by VaultCreate and existing-vault paths.
-func IsOnAssetBaseGrid(asset tx.Asset, value state.XRPLNumber, baseScale int) (ok bool) {
-	defer func() {
-		if recover() != nil {
-			ok = false
-		}
-	}()
-	if value.RoundToAsset(vaultAssetIntegral(asset)).Cmp(value) != 0 {
+func IsOnAssetBaseGrid(asset tx.Asset, value state.XRPLNumber, baseScale int) bool {
+	if !IsRepresentable(asset, value) || value.RoundToAsset(vaultAssetIntegral(asset)).Cmp(value) != 0 {
 		return false
 	}
 	return value.RoundToAssetScale(vaultAssetIntegral(asset), baseScale, state.RoundTowardsZero).Cmp(value) == 0

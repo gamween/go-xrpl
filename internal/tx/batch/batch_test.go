@@ -1015,22 +1015,27 @@ func TestLendingInnerEligibilityIsAmendmentGated(t *testing.T) {
 	inner.Sequence = &sequence
 	inner.SetFlags(tx.TfInnerBatchTxn)
 
-	before := NewBatch(testOuter)
-	before.AddInnerTransaction(inner)
-	err := before.PreflightInnerTransactions(nil, func(tx.Transaction) ter.Result {
-		return ter.TesSUCCESS
-	})
-	if !errors.Is(err, ErrBatchInnerDisabledType) {
-		t.Fatalf("pre-LendingProtocolV1_2 result = %v, want %v", err, ErrBatchInnerDisabledType)
+	for _, rules := range []*amendment.Rules{
+		nil,
+		amendment.NewRules([][32]byte{amendment.FeatureFixLendingProtocolV1_2}),
+	} {
+		before := NewBatch(testOuter)
+		before.AddInnerTransaction(inner)
+		err := before.PreflightInnerTransactions(rules, func(tx.Transaction) ter.Result {
+			return ter.TesSUCCESS
+		})
+		if !errors.Is(err, ErrBatchInnerDisabledType) {
+			t.Fatalf("pre-LendingProtocolV1_3 result = %v, want %v", err, ErrBatchInnerDisabledType)
+		}
 	}
 
 	after := NewBatch(testOuter)
 	after.AddInnerTransaction(inner)
-	rules := amendment.NewRules([][32]byte{amendment.FeatureLendingProtocolV1_2})
+	rules := amendment.NewRules([][32]byte{amendment.FeatureLendingProtocolV1_3})
 	if err := after.PreflightInnerTransactions(rules, func(tx.Transaction) ter.Result {
 		return ter.TesSUCCESS
 	}); err != nil {
-		t.Fatalf("LendingProtocolV1_2 result = %v, want success", err)
+		t.Fatalf("LendingProtocolV1_3 result = %v, want success", err)
 	}
 }
 

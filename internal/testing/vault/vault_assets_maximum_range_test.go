@@ -60,19 +60,28 @@ func requireAssetsMaximum(t *testing.T, env *jtx.TestEnv, key keylet.Keylet, wan
 
 // Reference: rippled VaultValidation_test.cpp testAssetsMaximumOutOfRange.
 func TestVaultAssetsMaximumOutOfRange(t *testing.T) {
-	for _, fix350 := range []bool{false, true} {
-		t.Run(fix350Name(fix350), func(t *testing.T) {
-			env := newAssetsMaximumEnv(t, fix350)
+	precision, exception := ter.TecPRECISION_LOSS.String(), ter.TefEXCEPTION.String()
+	malformed := ter.TemMALFORMED.String()
+	runs := []struct {
+		name       string
+		fix350     bool
+		amendments map[string]bool
+		createErr  string
+		setErr     string
+	}{
+		{"CashBasis", false, nil, exception, exception},
+		{"FixedPrecision", false, fixedPrecisionByFix, precision, precision},
+		{"LendingProtocolV1_3", false, fixedPrecisionByFeature, precision, precision},
+		{"CashBasis", true, nil, malformed, precision},
+		{"FixedPrecision", true, fixedPrecisionByFix, malformed, precision},
+	}
+	for _, run := range runs {
+		t.Run(fix350Name(run.fix350)+"/"+run.name, func(t *testing.T) {
+			env := newAssetsMaximumEnv(t, run.fix350)
+			setAmendments(env, run.amendments)
 			issuer := jtx.NewAccount("issuer")
 			owner := jtx.NewAccount("owner")
 			env.Fund(issuer, owner)
-
-			// Without the fix, rounding an out-of-range AssetsMaximum to the
-			// vault asset throws.
-			createErr, setErr := ter.TefEXCEPTION.String(), ter.TefEXCEPTION.String()
-			if fix350 {
-				createErr, setErr = ter.TemMALFORMED.String(), ter.TecPRECISION_LOSS.String()
-			}
 
 			token := mpttest.NewMPTTester(t, env, issuer, mpttest.MPTInit{Holders: []*jtx.Account{owner}})
 			token.Create(mpttest.CreateOpts{Flags: mpttest.TfMPTCanTransfer})
@@ -91,7 +100,7 @@ func TestVaultAssetsMaximumOutOfRange(t *testing.T) {
 			for _, c := range cases {
 				t.Run(c.name, func(t *testing.T) {
 					result, key := submitVaultCreateWithMaximum(env, owner, c.asset, c.overMax)
-					require.Equal(t, createErr, result.Code)
+					require.Equal(t, run.createErr, result.Code)
 					env.Close()
 					require.False(t, env.LedgerEntryExists(key))
 
@@ -102,7 +111,7 @@ func TestVaultAssetsMaximumOutOfRange(t *testing.T) {
 					set := vault.NewVaultSet(owner.Address, vaultIDFromKey(key))
 					overMax := c.overMax
 					set.AssetsMaximum = &overMax
-					require.Equal(t, setErr, env.Submit(set).Code)
+					require.Equal(t, run.setErr, env.Submit(set).Code)
 					env.Close()
 					requireAssetsMaximum(t, env, key, c.maxValid)
 				})

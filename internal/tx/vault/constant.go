@@ -21,9 +21,7 @@ const (
 	// VaultVersionCashBasis marks vaults created under LendingProtocolV1_1.
 	VaultVersionCashBasis uint8 = 1
 
-	// VaultVersionFixedPrecision marks vaults created under LendingProtocolV1_2.
-	// Fixed-precision accounting keeps deployed principal and unrealized yield
-	// on separate rails from the available cash balance.
+	// VaultVersionFixedPrecision marks vaults created under fixLendingProtocolV1_2 or LendingProtocolV1_3.
 	VaultVersionFixedPrecision uint8 = 2
 
 	// vaultMaximumIOUScale is the largest Scale permitted on an IOU vault.

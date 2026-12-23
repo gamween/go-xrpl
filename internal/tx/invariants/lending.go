@@ -857,7 +857,7 @@ func checkValidLoanBrokerForTx(txn Transaction, entries []InvariantEntry, view R
 		if numFieldIsNegative(after, "CoverAvailable") {
 			return lendingViolation("ValidLoanBroker", "cover available is negative")
 		}
-		if rules.Enabled(amendment.FeatureLendingProtocolV1_2) {
+		if rules.Enabled(amendment.FeatureLendingProtocolV1_3) {
 			flags := u32Field(after, "Flags")
 			domainID, hasDomainID := after.hash32("DomainID")
 			if hasDomainID && flags&entry.LsfLoanBrokerPrivate == 0 {

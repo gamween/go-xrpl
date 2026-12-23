@@ -40,17 +40,19 @@ The registry snapshot contains (the generator writes this table from
 | Go runtime transaction registry | 86 |
 | Go historical enum rows absent from the oracle macro | 4 |
 | Oracle amendment macro | 113 |
-| Go amendment registry | 117 |
-| Go-only amendment rows | 4 |
+| Go amendment registry | 119 |
+| Go-only amendment rows | 7 |
 | Common transaction fields | 20 |
 <!-- END counts -->
 
 The four historical Go enum rows are `NickNameSet` (6), `Contract` (9),
-`SpinalTap` (11), and `HookSet` (22). The four Go-only amendment rows are
-`InvariantsV1_1`, `NonFungibleTokensV1`, `fixNFTokenDirV1`, and
-`fixNFTokenNegOffer`; all are unsupported, and there are no oracle-only
-amendments. The inventory includes pseudo rows whose oracle source list can be
-empty, such as `SetFee`, and records their registry status separately. Each
+`SpinalTap` (11), and `HookSet` (22). The seven Go-only amendment rows are
+`InvariantsV1_1`, `LendingProtocolV1_3`, `NonFungibleTokensV1`,
+`fixCleanup3_5_1`, `fixLendingProtocolV1_2`, `fixNFTokenDirV1`, and
+`fixNFTokenNegOffer`; all are unsupported. The one oracle-only row is
+`LendingProtocolV1_2`, which rippled renames to `LendingProtocolV1_3` after the
+pinned release. The inventory includes pseudo rows whose oracle source list can
+be empty, such as `SetFee`, and records their registry status separately. Each
 transaction row includes both field lists, source paths, typed method locations,
 static amendment references, and explicit status values. Static
 `go_required_amendment_references` can be a union collected from conditional

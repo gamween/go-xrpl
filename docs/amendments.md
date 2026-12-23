@@ -7,7 +7,7 @@ XRPL amendments known to this node, generated from the amendment registry
 amendment's behavior; **Default vote** is whether the node votes for it by
 default (operators override via the `[amendments]` config section).
 
-Total: 117 amendments.
+Total: 119 amendments.
 
 | Amendment | Supported | Default vote |
 |-----------|-----------|--------------|
@@ -43,7 +43,7 @@ Total: 117 amendments.
 | `InvariantsV1_1` | no | no |
 | `LendingProtocol` | yes | no |
 | `LendingProtocolV1_1` | yes | no |
-| `LendingProtocolV1_2` | no | no |
+| `LendingProtocolV1_3` | no | no |
 | `MPTokensV1` | yes | no |
 | `MPTokensV2` | no | no |
 | `MultiSign` | yes | no |
@@ -94,6 +94,7 @@ Total: 117 amendments.
 | `fixCleanup3_3_0` | yes | no |
 | `fixCleanup3_4_0` | yes | no |
 | `fixCleanup3_5_0` | yes | no |
+| `fixCleanup3_5_1` | no | no |
 | `fixDirectoryLimit` | yes | no |
 | `fixDisallowIncomingV1` | yes | no |
 | `fixEmptyDID` | yes | no |
@@ -105,6 +106,7 @@ Total: 117 amendments.
 | `fixInnerObjTemplate` | yes | no |
 | `fixInnerObjTemplate2` | yes | no |
 | `fixInvalidTxFlags` | yes | no |
+| `fixLendingProtocolV1_2` | no | no |
 | `fixMPTDeliveredAmount` | yes | no |
 | `fixMasterKeyAsRegularKey` | yes | no |
 | `fixNFTokenDirV1` | no | no |

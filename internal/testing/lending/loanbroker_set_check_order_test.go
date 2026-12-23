@@ -16,7 +16,7 @@ import (
 func TestLoanBrokerSetChecksDebtMaximumBeforeDomain(t *testing.T) {
 	env := newLendingEnv(t)
 	env.EnableFeature("LendingProtocolV1_1")
-	env.EnableFeature("LendingProtocolV1_2")
+	env.EnableFeature("LendingProtocolV1_3")
 	env.EnableFeature("fixCleanup3_4_0")
 	env.Close()
 	owner := jtx.NewAccount("owner")

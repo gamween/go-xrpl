@@ -31,7 +31,7 @@ func checkNoModifiedUnmodifiableFields(entries []InvariantEntry, rules *amendmen
 		return nil
 	}
 	lpV11 := rules.Enabled(amendment.FeatureLendingProtocolV1_1)
-	lpV12 := rules.Enabled(amendment.FeatureLendingProtocolV1_2)
+	lpV13 := rules.Enabled(amendment.FeatureLendingProtocolV1_3)
 
 	for _, e := range entries {
 		// Only modifications are checked (before and after both present).
@@ -51,7 +51,7 @@ func checkNoModifiedUnmodifiableFields(entries []InvariantEntry, rules *amendmen
 			return unmodifiableViolation()
 		}
 
-		fields := unmodifiableFields(e.EntryType, lpV11, lpV12)
+		fields := unmodifiableFields(e.EntryType, lpV11, lpV13)
 		for _, field := range fields {
 			if fieldChanged(before, after, field) {
 				return unmodifiableViolation()
@@ -200,14 +200,14 @@ func lendingFieldValue(decoded decodedLendingEntry, name string) (any, bool) {
 // NoModifiedUnmodifiableFields. Vault structural fields were moved here when
 // LendingProtocolV1_1 activated; before that amendment ValidVault owns the
 // Asset/Account/ShareMPTID checks.
-func unmodifiableFields(typ entry.Type, lpV11, lpV12 bool) []string {
+func unmodifiableFields(typ entry.Type, lpV11, lpV13 bool) []string {
 	switch typ {
 	case entry.TypeLoanBroker:
 		fields := []string{
 			"Sequence", "OwnerNode", "VaultNode", "VaultID", "Account", "Owner",
 			"ManagementFeeRate", "CoverRateMinimum", "CoverRateLiquidation",
 		}
-		if lpV12 {
+		if lpV13 {
 			fields = append(fields, "Flags")
 		}
 		return fields
