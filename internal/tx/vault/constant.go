@@ -21,7 +21,7 @@ const (
 	// VaultVersionCashBasis marks vaults created under LendingProtocolV1_1.
 	VaultVersionCashBasis uint8 = 1
 
-	// VaultVersionFixedPrecision marks vaults created under LendingProtocolV1_2.
+	// VaultVersionFixedPrecision marks vaults created under LendingProtocolV1_3.
 	// Fixed-precision accounting keeps deployed principal and unrealized yield
 	// on separate rails from the available cash balance.
 	VaultVersionFixedPrecision uint8 = 2

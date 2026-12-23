@@ -1021,16 +1021,16 @@ func TestLendingInnerEligibilityIsAmendmentGated(t *testing.T) {
 		return ter.TesSUCCESS
 	})
 	if !errors.Is(err, ErrBatchInnerDisabledType) {
-		t.Fatalf("pre-LendingProtocolV1_2 result = %v, want %v", err, ErrBatchInnerDisabledType)
+		t.Fatalf("pre-LendingProtocolV1_3 result = %v, want %v", err, ErrBatchInnerDisabledType)
 	}
 
 	after := NewBatch(testOuter)
 	after.AddInnerTransaction(inner)
-	rules := amendment.NewRules([][32]byte{amendment.FeatureLendingProtocolV1_2})
+	rules := amendment.NewRules([][32]byte{amendment.FeatureLendingProtocolV1_3})
 	if err := after.PreflightInnerTransactions(rules, func(tx.Transaction) ter.Result {
 		return ter.TesSUCCESS
 	}); err != nil {
-		t.Fatalf("LendingProtocolV1_2 result = %v, want success", err)
+		t.Fatalf("LendingProtocolV1_3 result = %v, want success", err)
 	}
 }
 

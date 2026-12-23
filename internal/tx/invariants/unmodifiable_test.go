@@ -118,12 +118,12 @@ func TestNoModifiedUnmodifiableFields_LoanBrokerFlags(t *testing.T) {
 	if v := checkNoModifiedUnmodifiableFields(entries, lendingV11Rules()); v != nil {
 		t.Fatalf("LendingProtocolV1_1: unexpected violation %v", v)
 	}
-	v12 := amendment.NewRules([][32]byte{
+	v13 := amendment.NewRules([][32]byte{
 		amendment.FeatureLendingProtocol,
 		amendment.FeatureLendingProtocolV1_1,
-		amendment.FeatureLendingProtocolV1_2,
+		amendment.FeatureLendingProtocolV1_3,
 	})
-	if v := checkNoModifiedUnmodifiableFields(entries, v12); v == nil {
-		t.Fatal("LendingProtocolV1_2: expected violation for changed LoanBroker Flags")
+	if v := checkNoModifiedUnmodifiableFields(entries, v13); v == nil {
+		t.Fatal("LendingProtocolV1_3: expected violation for changed LoanBroker Flags")
 	}
 }

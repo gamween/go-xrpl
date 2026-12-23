@@ -375,10 +375,10 @@ func (b *Batch) PreflightInnerTransactions(rules *amendment.Rules, preflight fun
 		}
 
 		// Lending and vault transactions became eligible inner transactions with
-		// LendingProtocolV1_2. The descriptor remains disallowed by default so
+		// LendingProtocolV1_3. The descriptor remains disallowed by default so
 		// pre-amendment ledgers retain the historical rejection.
 		if d, _ := tx.Lookup(inner.TxType()); d.DisallowedInBatch &&
-			!(rules != nil && rules.Enabled(amendment.FeatureLendingProtocolV1_2) && isV12LendingInner(inner.TxType())) {
+			!(rules != nil && rules.Enabled(amendment.FeatureLendingProtocolV1_3) && isV13LendingInner(inner.TxType())) {
 			return ErrBatchInnerDisabledType
 		}
 
@@ -471,7 +471,7 @@ func (b *Batch) PreflightInnerTransactions(rules *amendment.Rules, preflight fun
 	return nil
 }
 
-func isV12LendingInner(t tx.Type) bool {
+func isV13LendingInner(t tx.Type) bool {
 	switch t {
 	case tx.TypeVaultCreate, tx.TypeVaultSet, tx.TypeVaultDelete,
 		tx.TypeVaultDeposit, tx.TypeVaultWithdraw, tx.TypeVaultClawback,

@@ -39,14 +39,14 @@ func NewLoanBrokerSet(account, vaultID string) *LoanBrokerSet {
 func (l *LoanBrokerSet) TxType() tx.Type { return tx.TypeLoanBrokerSet }
 
 // tfLoanBrokerPrivate marks a LoanBroker private to its permissioned domain
-// (LendingProtocolV1_2).
+// (LendingProtocolV1_3).
 const tfLoanBrokerPrivate uint32 = 0x00010000
 
 // GetFlagsMask adopts the engine FlagsMasker seam, checked at preflight0.
-// LendingProtocolV1_2 adds tfLoanBrokerPrivate; before it only the universal
+// LendingProtocolV1_3 adds tfLoanBrokerPrivate; before it only the universal
 // flags are allowed.
 func (l *LoanBrokerSet) GetFlagsMask(rules *amendment.Rules) uint32 {
-	if rules != nil && rules.Enabled(amendment.FeatureLendingProtocolV1_2) {
+	if rules != nil && rules.Enabled(amendment.FeatureLendingProtocolV1_3) {
 		return tx.TfUniversalMask &^ tfLoanBrokerPrivate
 	}
 	return tx.TfUniversalMask
@@ -111,11 +111,11 @@ func (l *LoanBrokerSet) Validate() error {
 func (l *LoanBrokerSet) Flatten() (map[string]any, error) { return tx.ReflectFlatten(l) }
 func (l *LoanBrokerSet) RequiredAmendments() [][32]byte   { return requiredLending() }
 
-// CheckExtraFeatures rejects the LendingProtocolV1_2 DomainID while that
+// CheckExtraFeatures rejects the LendingProtocolV1_3 DomainID while that
 // amendment is disabled.
 func (l *LoanBrokerSet) CheckExtraFeatures(rules *amendment.Rules) error {
-	if l.DomainID != nil && !rules.Enabled(amendment.FeatureLendingProtocolV1_2) {
-		return ter.Errorf(ter.TemDISABLED, "DomainID requires LendingProtocolV1_2")
+	if l.DomainID != nil && !rules.Enabled(amendment.FeatureLendingProtocolV1_3) {
+		return ter.Errorf(ter.TemDISABLED, "DomainID requires LendingProtocolV1_3")
 	}
 	if l.DomainID != nil && !rules.Enabled(amendment.FeaturePermissionedDomains) {
 		return ter.Errorf(ter.TemDISABLED, "DomainID requires PermissionedDomains")

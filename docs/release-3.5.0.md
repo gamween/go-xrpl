@@ -13,7 +13,7 @@ The `v3_5_0` branch targets rippled commit `fc46e966d221aea0b78d9d3088c5c0be4151
 
 ## Explicitly enabled test amendments
 
-Cosign, Smart Escrow, LendingProtocolV1_2 and ConfidentialMPTKeyRotation are marked unsupported by the final reference. Their execution paths can be exercised on a ledger that explicitly enables them. For Smart Escrow the final tag leaves WASM execution unfinished. For ConfidentialMPTKeyRotation it leaves proof verification unfinished for mirror replacement and holder rotation or recovery. On those proof-bearing paths goXRPL returns `tecBAD_PROOF`. Recovery cancellation and the confidential transaction epoch checks are implemented.
+Cosign, Smart Escrow, LendingProtocolV1_2 (now registered as LendingProtocolV1_3) and ConfidentialMPTKeyRotation are marked unsupported by the final reference. Their execution paths can be exercised on a ledger that explicitly enables them. For Smart Escrow the final tag leaves WASM execution unfinished. For ConfidentialMPTKeyRotation it leaves proof verification unfinished for mirror replacement and holder rotation or recovery. On those proof-bearing paths goXRPL returns `tecBAD_PROOF`. Recovery cancellation and the confidential transaction epoch checks are implemented.
 
 ## Reproduce the checks
 

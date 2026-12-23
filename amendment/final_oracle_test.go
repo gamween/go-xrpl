@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,11 +50,15 @@ var oracleGoOnlyFeatures = []struct {
 	vote      VoteBehavior
 	retired   bool
 }{
+	{name: "LendingProtocolV1_3", supported: SupportedNo, vote: VoteDefaultNo},
 	{name: "InvariantsV1_1", supported: SupportedNo, vote: VoteDefaultNo},
 	{name: "NonFungibleTokensV1", supported: SupportedNo, vote: VoteDefaultNo},
 	{name: "fixNFTokenDirV1", supported: SupportedNo, vote: VoteDefaultNo},
 	{name: "fixNFTokenNegOffer", supported: SupportedNo, vote: VoteDefaultNo},
 }
+
+// LendingProtocolV1_2 becomes LendingProtocolV1_3 after the pinned release.
+var oracleOnlyFeatures = []string{"LendingProtocolV1_2"}
 
 func loadOracleFixture(t *testing.T) oracleFixture {
 	t.Helper()
@@ -158,6 +163,12 @@ func TestOracleFeatureRegistry(t *testing.T) {
 			t.Fatal(err)
 		}
 		feature := FeatureByName(expected.Name)
+		if slices.Contains(oracleOnlyFeatures, expected.Name) {
+			if feature != nil {
+				t.Errorf("oracle-only feature %q is registered in Go", expected.Name)
+			}
+			continue
+		}
 		if feature == nil {
 			t.Errorf("pinned oracle feature %q is missing from the Go registry", expected.Name)
 			continue
@@ -196,8 +207,13 @@ func TestOracleFeatureRegistry(t *testing.T) {
 			t.Errorf("Go-only feature %q = (%X, %v, %v, retired=%v), want (%X, %v, %v, retired=%v)", extra.name, feature.ID, feature.Supported, feature.Vote, feature.Retired, FeatureID(extra.name), extra.supported, extra.vote, extra.retired)
 		}
 	}
-	if want := len(privateNames) + len(oracleGoOnlyFeatures); len(registered) != want {
-		t.Fatalf("Go registry has %d features, want %d private registrations plus %d intentional entries", len(registered), len(privateNames), len(oracleGoOnlyFeatures))
+	for _, name := range oracleOnlyFeatures {
+		if _, found := privateNames[name]; !found {
+			t.Errorf("oracle-only feature %q is missing from the pinned fixture", name)
+		}
+	}
+	if want := len(privateNames) - len(oracleOnlyFeatures) + len(oracleGoOnlyFeatures); len(registered) != want {
+		t.Fatalf("Go registry has %d features, want %d private registrations less %d oracle-only plus %d intentional entries", len(registered), len(privateNames), len(oracleOnlyFeatures), len(oracleGoOnlyFeatures))
 	}
 	for name := range registered {
 		if _, inPrivate := privateNames[name]; inPrivate {

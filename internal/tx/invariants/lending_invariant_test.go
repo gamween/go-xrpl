@@ -127,7 +127,7 @@ func TestValidLoanBroker_CoverAvailableBounds(t *testing.T) {
 
 	privateRules := amendment.NewRules([][32]byte{
 		amendment.FeatureLendingProtocol,
-		amendment.FeatureLendingProtocolV1_2,
+		amendment.FeatureLendingProtocolV1_3,
 		amendment.FeatureFixCleanup3_1_3,
 	})
 	if violation := checkValidLoanBroker(broker(balanceDrops, entry.LsfLoanBrokerPrivate, ""), view, privateRules); violation != nil {

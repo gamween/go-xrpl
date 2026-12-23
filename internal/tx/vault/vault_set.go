@@ -166,7 +166,7 @@ func (v *VaultSet) Preclaim(view tx.ReadOnlyLedgerView, config tx.EngineConfig) 
 			return ter.TecPRECISION_LOSS
 		}
 	}
-	if config.RequireRules().Enabled(amendment.FeatureLendingProtocolV1_2) && v.AssetsMaximum != nil {
+	if config.RequireRules().Enabled(amendment.FeatureLendingProtocolV1_3) && v.AssetsMaximum != nil {
 		maximum, nerr := parseCreateSetNumberForRules(*v.AssetsMaximum, config.RequireRules())
 		if nerr != nil || !IsOnAssetBaseGrid(vaultAssetOf(vd), maximum, vaultScaleForData(vd, config.RequireRules())) {
 			return ter.TecPRECISION_LOSS

@@ -37,21 +37,21 @@ func TestDefaultVaultVersionFixedPrecisionRequiresFinalAmendments(t *testing.T) 
 	rules := amendment.NewRulesBuilder().
 		FromPreset(amendment.PresetAllSupported).
 		Enable(amendment.FeatureLendingProtocolV1_1).
-		Enable(amendment.FeatureLendingProtocolV1_2).
+		Enable(amendment.FeatureLendingProtocolV1_3).
 		Enable(amendment.FeatureFixCleanup3_4_0).
 		Build()
 	if got := DefaultVaultVersion(rules); got != VaultVersionFixedPrecision {
 		t.Fatalf("DefaultVaultVersion() = %d, want fixed precision %d", got, VaultVersionFixedPrecision)
 	}
 
-	withoutV12 := amendment.NewRulesBuilder().
+	withoutV13 := amendment.NewRulesBuilder().
 		FromPreset(amendment.PresetAllSupported).
 		Enable(amendment.FeatureLendingProtocolV1_1).
-		Disable(amendment.FeatureLendingProtocolV1_2).
+		Disable(amendment.FeatureLendingProtocolV1_3).
 		Enable(amendment.FeatureFixCleanup3_4_0).
 		Build()
-	if got := DefaultVaultVersion(withoutV12); got != VaultVersionCashBasis {
-		t.Fatalf("without LendingProtocolV1_2, DefaultVaultVersion() = %d, want cash basis %d", got, VaultVersionCashBasis)
+	if got := DefaultVaultVersion(withoutV13); got != VaultVersionCashBasis {
+		t.Fatalf("without LendingProtocolV1_3, DefaultVaultVersion() = %d, want cash basis %d", got, VaultVersionCashBasis)
 	}
 }
 

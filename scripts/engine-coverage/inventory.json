@@ -23,13 +23,13 @@
     "go_legacy_enum_rows": 4,
     "oracle_amendments": 113,
     "go_amendments": 117,
-    "go_only_amendments": 4,
+    "go_only_amendments": 5,
     "common_fields": 20
   },
   "source_sha256": {
     "protocol/transaction_type.go": "7d210d3eef8f602f7aa64fc2e28dd62c31156820264220ba89d5dd13641e42aa",
     "internal/tx/template.go": "3aac0fc789124b4b1b69b66b789cfc04b9efad274a4956f4e54cbbee43e2068c",
-    "amendment/registry.go": "41f8e3d4e42fe102380c539b08e948839725b92e7c89584e539689a5915f85db"
+    "amendment/registry.go": "d420812f55d2f6a5a8580a4e5bb5d89086c32d06099dcc65a67db098a1a99885"
   },
   "engine": {
     "registry": {
@@ -1659,18 +1659,24 @@
     },
     {
       "name": "LendingProtocolV1_2",
-      "go": {
-        "name": "LendingProtocolV1_2",
-        "kind": "feature",
-        "supported": "no",
-        "support_condition": null
-      },
+      "go": null,
       "oracle": {
         "name": "LendingProtocolV1_2",
         "kind": "feature",
         "supported": "no"
       },
-      "status": "matched"
+      "status": "oracle_only"
+    },
+    {
+      "name": "LendingProtocolV1_3",
+      "go": {
+        "name": "LendingProtocolV1_3",
+        "kind": "feature",
+        "supported": "no",
+        "support_condition": null
+      },
+      "oracle": null,
+      "status": "go_only"
     },
     {
       "name": "MPTokensV1",

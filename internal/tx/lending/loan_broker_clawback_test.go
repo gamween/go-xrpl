@@ -288,7 +288,7 @@ func TestLoanBrokerCoverClawbackFixedPrecisionSkipsLiveCoverGuard(t *testing.T) 
 		amendment.FeatureMPTokensV1,
 		amendment.FeatureSingleAssetVault,
 		amendment.FeatureLendingProtocol,
-		amendment.FeatureLendingProtocolV1_2,
+		amendment.FeatureLendingProtocolV1_3,
 		amendment.FeatureFixCleanup3_2_0,
 	})
 	f.view.rules = rules

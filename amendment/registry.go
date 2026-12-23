@@ -30,7 +30,7 @@ var (
 var (
 	FeatureCosign                        = registerFeature("Cosign", SupportedNo, VoteDefaultNo)
 	FeatureSmartEscrow                   = registerFeature("SmartEscrow", SupportedNo, VoteDefaultNo)
-	FeatureLendingProtocolV1_2           = registerFeature("LendingProtocolV1_2", SupportedNo, VoteDefaultNo)
+	FeatureLendingProtocolV1_3           = registerFeature("LendingProtocolV1_3", SupportedNo, VoteDefaultNo)
 	FeatureFixCleanup3_5_0               = registerFix("fixCleanup3_5_0", SupportedYes, VoteDefaultNo)
 	FeatureConfidentialMPTKeyRotation    = registerFeature("ConfidentialMPTKeyRotation", SupportedNo, VoteDefaultNo)
 	FeatureFixBatchV1_2                  = registerFix("fixBatchV1_2", SupportedYes, VoteDefaultYes)

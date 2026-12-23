@@ -23,6 +23,9 @@ var (
 	coverageOracleCommit = rippled.Pin.Commit
 )
 
+// LendingProtocolV1_2 becomes LendingProtocolV1_3 after the pinned release.
+var coverageOracleOnlyAmendments = []string{"LendingProtocolV1_2"}
+
 type coverageInventory struct {
 	Schema       int                   `json:"schema"`
 	Oracle       coverageOracle        `json:"oracle"`
@@ -126,7 +129,7 @@ func checkInventoryCounts(t *testing.T, inventory coverageInventory) {
 		"go_legacy_enum_rows":         4,
 		"oracle_amendments":           113,
 		"go_amendments":               117,
-		"go_only_amendments":          4,
+		"go_only_amendments":          5,
 		"common_fields":               20,
 	}
 	for name, expected := range want {
@@ -137,8 +140,8 @@ func checkInventoryCounts(t *testing.T, inventory coverageInventory) {
 	if len(inventory.Transactions) != inventory.Counts["oracle_transactions"] || len(inventory.Transactions) != inventory.Counts["go_runtime_transaction_rows"] {
 		t.Errorf("inventory transaction rows = %d, counts report oracle/runtime = %d/%d", len(inventory.Transactions), inventory.Counts["oracle_transactions"], inventory.Counts["go_runtime_transaction_rows"])
 	}
-	if len(inventory.Amendments) != inventory.Counts["go_amendments"] {
-		t.Errorf("inventory amendment rows = %d, count reports %d Go rows", len(inventory.Amendments), inventory.Counts["go_amendments"])
+	if got, want := len(inventory.Amendments), inventory.Counts["go_amendments"]+len(coverageOracleOnlyAmendments); got != want {
+		t.Errorf("inventory amendment rows = %d, want %d", got, want)
 	}
 }
 
@@ -197,11 +200,12 @@ func checkAmendmentRegistry(t *testing.T, rows []coverageAmendment) {
 			t.Errorf("duplicate amendment row %q", row.Name)
 		}
 		byName[row.Name] = row
-		if row.Go == nil {
+		oracleOnly := slices.Contains(coverageOracleOnlyAmendments, row.Name)
+		if row.Go == nil && !oracleOnly {
 			t.Errorf("amendment %q has no Go registry row", row.Name)
 		}
-		if row.Status == "oracle_only" {
-			t.Errorf("amendment %q is oracle-only", row.Name)
+		if got := row.Status == "oracle_only"; got != oracleOnly {
+			t.Errorf("amendment %q oracle-only = %t, want %t", row.Name, got, oracleOnly)
 		}
 		if row.Go != nil {
 			goCount++
@@ -219,13 +223,13 @@ func checkAmendmentRegistry(t *testing.T, rows []coverageAmendment) {
 	if got := oracleCount; got != 113 {
 		t.Errorf("inventory oracle amendment rows = %d, want 113", got)
 	}
-	if got := goOnlyCount; got != 4 {
-		t.Errorf("inventory Go-only amendment rows = %d, want 4", got)
+	if got := goOnlyCount; got != 5 {
+		t.Errorf("inventory Go-only amendment rows = %d, want 5", got)
 	}
 
 	features := amendment.AllFeatures()
-	if len(features) != len(rows) {
-		t.Fatalf("runtime amendment count = %d, inventory count = %d", len(features), len(rows))
+	if len(features) != goCount {
+		t.Fatalf("runtime amendment count = %d, inventory count = %d", len(features), goCount)
 	}
 	runtimeNames := make(map[string]bool, len(features))
 	for _, feature := range features {

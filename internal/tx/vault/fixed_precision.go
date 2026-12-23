@@ -8,7 +8,7 @@ import (
 	"github.com/LeJamon/go-xrpl/keylet"
 )
 
-// FixedPrecision reports whether the vault uses the LendingProtocolV1_2
+// FixedPrecision reports whether the vault uses the LendingProtocolV1_3
 // accounting rails. Existing vaults keep their encoded version and never
 // migrate when the amendment is enabled.
 func (v *VaultLending) FixedPrecision() bool {
@@ -19,7 +19,7 @@ func (v *VaultLending) FixedPrecision() bool {
 // is chosen once at creation and is not changed when amendments later enable.
 func DefaultVaultVersion(rules *amendment.Rules) uint8 {
 	if rules != nil && rules.Enabled(amendment.FeatureLendingProtocolV1_1) &&
-		rules.Enabled(amendment.FeatureLendingProtocolV1_2) &&
+		rules.Enabled(amendment.FeatureLendingProtocolV1_3) &&
 		rules.Enabled(amendment.FeatureFixCleanup3_4_0) {
 		return VaultVersionFixedPrecision
 	}
