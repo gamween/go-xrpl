@@ -128,8 +128,8 @@ func checkInventoryCounts(t *testing.T, inventory coverageInventory) {
 		"go_runtime_transaction_rows": 86,
 		"go_legacy_enum_rows":         4,
 		"oracle_amendments":           113,
-		"go_amendments":               117,
-		"go_only_amendments":          5,
+		"go_amendments":               119,
+		"go_only_amendments":          7,
 		"common_fields":               20,
 	}
 	for name, expected := range want {
@@ -217,14 +217,14 @@ func checkAmendmentRegistry(t *testing.T, rows []coverageAmendment) {
 			goOnlyCount++
 		}
 	}
-	if got := goCount; got != 117 {
-		t.Errorf("inventory Go amendment rows = %d, want 117", got)
+	if got := goCount; got != 119 {
+		t.Errorf("inventory Go amendment rows = %d, want 119", got)
 	}
 	if got := oracleCount; got != 113 {
 		t.Errorf("inventory oracle amendment rows = %d, want 113", got)
 	}
-	if got := goOnlyCount; got != 5 {
-		t.Errorf("inventory Go-only amendment rows = %d, want 5", got)
+	if got := goOnlyCount; got != 7 {
+		t.Errorf("inventory Go-only amendment rows = %d, want 7", got)
 	}
 
 	features := amendment.AllFeatures()

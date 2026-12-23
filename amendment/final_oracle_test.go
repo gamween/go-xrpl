@@ -50,7 +50,9 @@ var oracleGoOnlyFeatures = []struct {
 	vote      VoteBehavior
 	retired   bool
 }{
+	{name: "fixLendingProtocolV1_2", supported: SupportedNo, vote: VoteDefaultNo},
 	{name: "LendingProtocolV1_3", supported: SupportedNo, vote: VoteDefaultNo},
+	{name: "fixCleanup3_5_1", supported: SupportedNo, vote: VoteDefaultNo},
 	{name: "InvariantsV1_1", supported: SupportedNo, vote: VoteDefaultNo},
 	{name: "NonFungibleTokensV1", supported: SupportedNo, vote: VoteDefaultNo},
 	{name: "fixNFTokenDirV1", supported: SupportedNo, vote: VoteDefaultNo},
