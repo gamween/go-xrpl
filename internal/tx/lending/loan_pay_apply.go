@@ -330,7 +330,9 @@ func (l *LoanPay) Apply(ctx *tx.ApplyContext) ter.Result {
 	} else {
 		toVaultRounded = lmath.RoundAssetDownward(mAsset, rawToVault, vaultScale)
 	}
-	if fixedPrecision && toVaultRounded.Signum() == 0 && loan.PaymentRemaining != 0 {
+	// A fee-only instalment owes the vault nothing, so there is no credit to lose.
+	feeOnly := fixV12 && rawToVault.IsZero() && parts.FeePaid.Signum() > 0
+	if fixedPrecision && toVaultRounded.IsZero() && loan.PaymentRemaining != 0 && !feeOnly {
 		return ter.TecPRECISION_LOSS
 	}
 	toBroker := parts.FeePaid
@@ -362,12 +364,18 @@ func (l *LoanPay) Apply(ctx *tx.ApplyContext) ter.Result {
 			return r
 		}
 	} else {
-		if r := creditLoanPayment(vinfo, toVaultRounded, accountingDeltas.assetsTotal, ctx.Rules()); r != ter.TesSUCCESS {
-			return r
+		if !feeOnly {
+			if r := creditLoanPayment(vinfo, toVaultRounded, accountingDeltas.assetsTotal, ctx.Rules()); r != ter.TesSUCCESS {
+				return r
+			}
 		}
 		if r := vault.UpdateVaultTotals(ctx, vaultKey, vinfo.AssetsTotal, vinfo.AssetsAvailable, vinfo.LossUnrealized); r != ter.TesSUCCESS {
 			return r
 		}
+	}
+
+	if toVaultRounded.IsZero() && (toBroker.IsZero() || brokerPayee == accountID) {
+		return ter.TesSUCCESS
 	}
 
 	// Auth + holdings for the receivers, then move the funds.
