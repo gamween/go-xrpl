@@ -85,7 +85,7 @@ func TestFixedPrecisionVaultUsesDeployedRailAndPosteriorGrid(t *testing.T) {
 	}
 
 	raw := mustVaultNumber("0.1234569", rules)
-	if got, want := CreditToPosteriorVaultScale(v, raw, rules), mustVaultNumber("0.123456", rules); got.Cmp(want) != 0 {
+	if got, want := CreditToPosteriorVaultScale(v, raw, state.RoundDownward, rules), mustVaultNumber("0.123456", rules); got.Cmp(want) != 0 {
 		t.Fatalf("CreditToPosteriorVaultScale() = %s, want %s", got, want)
 	}
 	if got, want := DebitToPosteriorVaultScale(v, raw, rules), mustVaultNumber("0.123456", rules); got.Cmp(want) != 0 {
@@ -514,7 +514,7 @@ func TestCreditToPosteriorVaultScaleTruncatesIntegralAsset(t *testing.T) {
 			AssetsTotal:     "1000",
 			AssetsAvailable: "1000",
 		}
-		if got := CreditToPosteriorVaultScale(v, raw, rules); got.Cmp(want) != 0 {
+		if got := CreditToPosteriorVaultScale(v, raw, state.RoundDownward, rules); got.Cmp(want) != 0 {
 			t.Errorf("vault credit for %+v = %s, want %s", asset, got, want)
 		}
 	}

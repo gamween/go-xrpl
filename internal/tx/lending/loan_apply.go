@@ -455,6 +455,27 @@ func (l *LoanManage) defaultLoan(ctx *tx.ApplyContext, loanKey keylet.Keylet, lo
 	return ter.TesSUCCESS
 }
 
+// fixedDefaultCover returns what the broker's cover pays for a defaulted loan, on the grid of the vault's cash.
+func fixedDefaultCover(b *loanBrokerData, v *vault.VaultLending, principal lmath.N, rules *amendment.Rules) lmath.N {
+	debtTotal := lendNumForRules(b.DebtTotal, rules)
+	minimumCover := lmath.TenthBipsOfValueRounded(debtTotal, b.CoverRateMinimum, state.RoundUpward)
+	cover := lmath.TenthBipsOfValueRounded(minimumCover, b.CoverRateLiquidation, state.RoundUpward)
+	if cover.Cmp(principal) > 0 {
+		cover = principal
+	}
+	coverAvailable := lendNumForRules(b.CoverAvailable, rules)
+	if rules.Enabled(amendment.FeatureFixLendingProtocolV1_2) {
+		roundedUp := vault.CreditToPosteriorVaultScale(v, cover, state.RoundUpward, rules)
+		if roundedUp.Cmp(coverAvailable) <= 0 {
+			return roundedUp
+		}
+	}
+	if cover.Cmp(coverAvailable) > 0 {
+		cover = coverAvailable
+	}
+	return vault.CreditToPosteriorVaultScale(v, cover, state.RoundDownward, rules)
+}
+
 func (l *LoanManage) defaultLoanFixed(ctx *tx.ApplyContext, loanKey keylet.Keylet, loan *loanData, brokerKey keylet.Keylet, b *loanBrokerData, vaultKey keylet.Keylet, v *vault.VaultLending) ter.Result {
 	rules := ctx.Rules()
 	principal := lendNumForRules(loan.PrincipalOutstanding, rules)
@@ -462,19 +483,8 @@ func (l *LoanManage) defaultLoanFixed(ctx *tx.ApplyContext, loanKey keylet.Keyle
 		Sub(lendNumForRules(loan.PrincipalOutstanding, rules)).
 		Sub(lendNumForRules(loan.ManagementFeeOutstanding, rules))
 	debtTotal := lendNumForRules(b.DebtTotal, rules)
-	minimumCover := lmath.TenthBipsOfValueRounded(debtTotal, b.CoverRateMinimum, state.RoundUpward)
-	liquidationCover := lmath.TenthBipsOfValueRounded(minimumCover, b.CoverRateLiquidation, state.RoundUpward)
-	if liquidationCover.Cmp(principal) > 0 {
-		liquidationCover = principal
-	}
 	coverAvailable := lendNumForRules(b.CoverAvailable, rules)
-	if liquidationCover.Cmp(coverAvailable) > 0 {
-		liquidationCover = coverAvailable
-	}
-	covered := vault.CreditToPosteriorVaultScale(v, liquidationCover, rules)
-	if covered.Cmp(coverAvailable) > 0 {
-		covered = coverAvailable
-	}
+	covered := fixedDefaultCover(b, v, principal, rules)
 	lossDelta := lmath.NumScaled(0, 0, lendingNumberScale(rules))
 	if loan.Flags&LsfLoanImpaired != 0 {
 		lossDelta = principal.Negate()

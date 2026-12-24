@@ -319,7 +319,7 @@ func (l *LoanPay) Apply(ctx *tx.ApplyContext) ter.Result {
 	rawToVault := parts.PrincipalPaid.Add(parts.InterestPaid)
 	toVaultRounded := rawToVault
 	if fixedPrecision {
-		toVaultRounded = vault.CreditToPosteriorVaultScale(vinfo, rawToVault, ctx.Rules())
+		toVaultRounded = vault.CreditToPosteriorVaultScale(vinfo, rawToVault, state.RoundDownward, ctx.Rules())
 	} else {
 		toVaultRounded = lmath.RoundAssetDownward(mAsset, rawToVault, vaultScale)
 	}
