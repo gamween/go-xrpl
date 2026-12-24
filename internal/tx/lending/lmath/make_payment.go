@@ -117,6 +117,38 @@ func computeFullPayment(rules Rules, asset Asset, now uint32, principalOutstandi
 	return full, ter.TesSUCCESS
 }
 
+// amortization is a loan's schedule at full precision.
+type amortization struct {
+	periodicPayment N
+	principal       N
+	payments        uint32
+}
+
+func (a amortization) value(mode state.RoundingMode) N {
+	return a.periodicPayment.MulRounded(numULike(a.periodicPayment, a.payments), mode)
+}
+
+func (a amortization) interest(mode state.RoundingMode) N {
+	return a.value(mode).AddRounded(a.principal.Negate(), mode)
+}
+
+// reamortizedValue carries over the rounding that the old value held over its payments.
+func reamortizedValue(asset Asset, scale int, old LoanState, principal N, oldSchedule, newSchedule amortization) N {
+	const up = state.RoundUpward
+	carried := maxN(zeroLike(principal), old.ValueOutstanding.AddRounded(oldSchedule.value(state.RoundDownward).Negate(), up))
+	value := roundToAsset(asset, newSchedule.value(up).AddRounded(carried, up), scale, up)
+	return maxN(minN(value, old.ValueOutstanding), principal)
+}
+
+// reamortizedFee cuts the management fee without raising the interest due to the vault.
+func reamortizedFee(asset Asset, scale int, old LoanState, interest N, feeRate uint32, oldSchedule, newSchedule amortization) N {
+	const up = state.RoundUpward
+	interestDrop := oldSchedule.interest(up).AddRounded(newSchedule.interest(state.RoundDownward).Negate(), up)
+	feeCut := roundToAsset(asset, TenthBipsOfValueRounded(interestDrop, feeRate, up), scale, up)
+	fee := maxN(old.ManagementFeeDue.Sub(feeCut), interest.Sub(old.InterestDue))
+	return clampN(fee, zeroLike(fee), minN(old.ManagementFeeDue, interest))
+}
+
 // tryOverpayment re-amortizes the loan in a sandbox to validate an overpayment
 // (rippled detail::tryOverpayment). ok=false with err==tesSUCCESS means the
 // overpayment is silently ignored; err!=tesSUCCESS propagates.
@@ -139,8 +171,22 @@ func tryOverpayment(rules Rules, asset Asset, loanScale int, overpaymentComponen
 	}
 
 	principalOutstanding := clampN(roundToAsset(asset, newTheoreticalState.PrincipalOutstanding, loanScale, state.RoundUpward), zeroLike(roundedOldState.PrincipalOutstanding), roundedOldState.PrincipalOutstanding)
-	totalValueOutstanding := clampN(roundToAsset(asset, principalOutstanding.Add(newTheoreticalState.InterestOutstanding()), loanScale, state.RoundUpward), zeroLike(roundedOldState.ValueOutstanding), roundedOldState.ValueOutstanding)
-	managementFeeOutstanding := clampN(roundToAssetNearest(asset, newTheoreticalState.ManagementFeeDue, loanScale), zeroLike(roundedOldState.ManagementFeeDue), roundedOldState.ManagementFeeDue)
+	if rules.FixLendingProtocolV1_2 && !gtZero(principalOutstanding) {
+		return LoanPaymentParts{}, LoanProperties{}, false, ter.TesSUCCESS
+	}
+	var totalValueOutstanding, managementFeeOutstanding N
+	switch {
+	case !rules.FixLendingProtocolV1_2:
+		totalValueOutstanding = clampN(roundToAsset(asset, principalOutstanding.Add(newTheoreticalState.InterestOutstanding()), loanScale, state.RoundUpward), zeroLike(roundedOldState.ValueOutstanding), roundedOldState.ValueOutstanding)
+		managementFeeOutstanding = clampN(roundToAssetNearest(asset, newTheoreticalState.ManagementFeeDue, loanScale), zeroLike(roundedOldState.ManagementFeeDue), roundedOldState.ManagementFeeDue)
+	case periodicRate.IsZero():
+		totalValueOutstanding, managementFeeOutstanding = principalOutstanding, zeroLike(principalOutstanding)
+	default:
+		oldSchedule := amortization{periodicPayment, theoreticalState.PrincipalOutstanding, paymentRemaining}
+		newSchedule := amortization{newLoanProperties.PeriodicPayment, newTheoreticalPrincipal, paymentRemaining}
+		totalValueOutstanding = reamortizedValue(asset, loanScale, roundedOldState, principalOutstanding, oldSchedule, newSchedule)
+		managementFeeOutstanding = reamortizedFee(asset, loanScale, roundedOldState, totalValueOutstanding.Sub(principalOutstanding), managementFeeRate, oldSchedule, newSchedule)
+	}
 
 	roundedNewState := ConstructLoanState(totalValueOutstanding, principalOutstanding, managementFeeOutstanding)
 	newLoanProperties.LoanState = roundedNewState

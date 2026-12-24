@@ -98,3 +98,30 @@ func TestLoanPayChargesAtLeastOneUnitOfLateInterest(t *testing.T) {
 		}
 	}
 }
+
+func TestLoanPaySmallOverpaymentKeepsTheManagementFee(t *testing.T) {
+	for name, version := range vaultVersions {
+		for _, tc := range []struct {
+			fix                   bool
+			value, principal, fee string
+		}{
+			{true, "685", "672", "2"},
+			{false, "685", "672", "1"},
+		} {
+			t.Run(name+"/"+lendingFixName(tc.fix), func(t *testing.T) {
+				f := newXRPRangeBroker(t, version, 10_000, withManagementFeeRate(7_416))
+				f.setLendingFix(t, tc.fix, version)
+				jtx.RequireTxSuccess(t, f.submitLoan(t, "1000", func(set *lending.LoanSet) {
+					rate, interval, payments := uint32(10_000), 30*oneDay, uint32(6)
+					set.InterestRate, set.PaymentInterval, set.PaymentTotal = &rate, &interval, &payments
+					set.SetFlags(lending.TfLoanOverpayment)
+				}))
+				loan := keylet.Loan(f.brokerKey.Key, 1)
+				const instalment = 172
+				f.pay(t, loan, instalment, 0)
+				f.pay(t, loan, instalment+1, lending.TfLoanOverpayment)
+				requireLoanOwes(t, f.env, loan, tc.value, tc.principal, tc.fee)
+			})
+		}
+	}
+}

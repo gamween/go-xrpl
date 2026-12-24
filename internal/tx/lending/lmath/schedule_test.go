@@ -78,6 +78,14 @@ func (l loanTerms) instalment(loan *LoanAccount) N {
 	return roundPeriodicPayment(l.asset, loan.PeriodicPayment, loan.LoanScale)
 }
 
+func (l loanTerms) paymentsLeftValue(loan *LoanAccount) N {
+	mode := state.RoundUpward
+	if l.interestRate == 0 {
+		mode = state.RoundToNearest
+	}
+	return roundToAsset(l.asset, loan.PeriodicPayment.MulRounded(numU(loan.PaymentRemaining), mode), loan.LoanScale, mode)
+}
+
 func (l loanTerms) pay(t *testing.T, rules Rules, loan *LoanAccount, amount N, paymentType LoanPaymentType) LoanPaymentParts {
 	t.Helper()
 	parts, result := LoanMakePayment(rules, l.asset, loan.StartDate, loan, l.feeRate, amount, paymentType)
@@ -221,13 +229,7 @@ func TestInstalmentsFollowTheRoundedSchedule(t *testing.T) {
 			loan := tc.terms.open(t, withV12)
 			for loan.PaymentRemaining > 0 {
 				tc.terms.pay(t, withV12, loan, tc.terms.instalment(loan), PaymentRegular)
-				mode := state.RoundUpward
-				if tc.terms.interestRate == 0 {
-					mode = state.RoundToNearest
-				}
-				scheduled := loan.PeriodicPayment.MulRounded(numU(loan.PaymentRemaining), mode)
-				eq(t, fmt.Sprintf("value with %d left", loan.PaymentRemaining), loan.TotalValueOutstanding,
-					roundToAsset(tc.terms.asset, scheduled, loan.LoanScale, mode))
+				eq(t, fmt.Sprintf("value with %d left", loan.PaymentRemaining), loan.TotalValueOutstanding, tc.terms.paymentsLeftValue(loan))
 			}
 			requirePaidOff(t, loan)
 		})
