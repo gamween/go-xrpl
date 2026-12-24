@@ -1,11 +1,15 @@
 package jtx
 
 import (
+	"encoding/hex"
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/LeJamon/go-xrpl/internal/ledger/state"
+	"github.com/LeJamon/go-xrpl/internal/tx"
 	"github.com/LeJamon/go-xrpl/keylet"
 	"github.com/LeJamon/go-xrpl/ledger/entry"
 	"github.com/stretchr/testify/require"
@@ -253,6 +257,35 @@ func RequireLines(t testing.TB, env *TestEnv, acc *Account, expected uint32) {
 func RequireOffers(t testing.TB, env *TestEnv, acc *Account, expected uint32) {
 	t.Helper()
 	requireOwnedEntries(t, env, acc, entry.TypeOffer, "offer", expected)
+}
+
+// RequireDeletion asserts whether result deleted the entry at key, in the
+// ledger and in the metadata.
+func RequireDeletion(t testing.TB, env *TestEnv, result TxResult, key keylet.Keylet, want bool) {
+	t.Helper()
+	require.NotNil(t, result.Metadata, "transaction metadata")
+	index := hex.EncodeToString(key.Key[:])
+	inMetadata := slices.ContainsFunc(result.Metadata.AffectedNodes, func(node tx.AffectedNode) bool {
+		return node.NodeType == "DeletedNode" && strings.EqualFold(node.LedgerIndex, index)
+	})
+	require.Equal(t, want, inMetadata, "DeletedNode for %s in the metadata", index)
+	require.Equal(t, !want, env.LedgerEntryExists(key), "entry %s in the ledger", index)
+}
+
+// RequireDeleted asserts that result deleted the entries at keys.
+func RequireDeleted(t testing.TB, env *TestEnv, result TxResult, keys ...keylet.Keylet) {
+	t.Helper()
+	for _, key := range keys {
+		RequireDeletion(t, env, result, key, true)
+	}
+}
+
+// RequireNotDeleted asserts that the entries at keys survived result.
+func RequireNotDeleted(t testing.TB, env *TestEnv, result TxResult, keys ...keylet.Keylet) {
+	t.Helper()
+	for _, key := range keys {
+		RequireDeletion(t, env, result, key, false)
+	}
 }
 
 // RequireFlagSet asserts that a specific flag is set on an account.

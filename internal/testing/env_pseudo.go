@@ -26,6 +26,16 @@ func (e *TestEnv) DisableFeature(name string) {
 	e.pendingDisable = append(e.pendingDisable, name)
 }
 
+// SetFeature stages an amendment to be enabled or disabled on the next Close().
+func (e *TestEnv) SetFeature(name string, enabled bool) {
+	e.t.Helper()
+	if enabled {
+		e.EnableFeature(name)
+		return
+	}
+	e.DisableFeature(name)
+}
+
 // EnableFeatureNow enables an amendment and applies it immediately, without
 // waiting for a Close(). It exists for the conformance runner, whose recorded
 // enable_amendment fixture steps expect the amendment to be active for the very

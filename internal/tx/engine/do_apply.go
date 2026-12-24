@@ -13,7 +13,6 @@ import (
 
 	"github.com/LeJamon/go-xrpl/internal/ledger/state"
 	"github.com/LeJamon/go-xrpl/internal/tx/applystate"
-	"github.com/LeJamon/go-xrpl/internal/tx/credential"
 	"github.com/LeJamon/go-xrpl/internal/tx/invariants"
 	"github.com/LeJamon/go-xrpl/internal/tx/proposal"
 	"github.com/LeJamon/go-xrpl/internal/tx/ter"
@@ -421,7 +420,11 @@ func isReapplyOnRetryTec(r ter.Result) bool {
 // helpers (removeUnfundedOffers, removeDeletedTrustLines,
 // removeExpiredNFTokenOffers).
 func (e *Engine) applyTecRecovery(st *applyState, result ter.Result) ter.Result {
-	deleted := collectPersistentDeletions(st.table, result)
+	fix351 := e.rules().Enabled(amendment.FeatureFixCleanup3_5_1)
+	var deleted persistentDeletions
+	if !fix351 {
+		deleted = collectPersistentDeletions(st.table, result)
+	}
 	st.metadata.DeliveredAmount = nil
 
 	// Discard the transaction table — all doApply() side effects are lost.
@@ -457,6 +460,12 @@ func (e *Engine) applyTecRecovery(st *applyState, result ter.Result) ter.Result 
 		return r
 	}
 
+	if fix351 {
+		if r := e.replayPersistentDeletes(st, tecTable, recoveredAccount, result); r != ter.TesSUCCESS {
+			return r
+		}
+	}
+
 	// tecINCOMPLETE (AMMDelete): re-delete trust lines after reset so cleanup
 	// owner-count changes cannot be overwritten by the recovered source account.
 	if len(deleted.trustLines) > 0 {
@@ -486,33 +495,7 @@ func (e *Engine) applyTecRecovery(st *applyState, result ter.Result) ter.Result 
 			return true
 		})
 
-		tecCtx := &txcore.ApplyContext{
-			View:             tecTable,
-			Account:          recoveredAccount,
-			AccountID:        st.accountID,
-			Common:           st.common,
-			SourceFeeCharged: st.sourceFeeCharged(),
-			Config:           e.config,
-			TxHash:           st.txHash,
-			Metadata:         st.metadata,
-			InnerInvariants:  e,
-			Log:              e.logger,
-			Ctx:              st.ctx,
-		}
-		for _, credentialKey := range deleted.credentials {
-			credentialKL := keylet.Keylet{Key: credentialKey}
-			credentialData, err := tecTable.Read(credentialKL)
-			if err != nil || credentialData == nil {
-				continue
-			}
-			credentialEntry, err := credential.ParseCredentialEntry(credentialData)
-			if err != nil {
-				continue
-			}
-			if result := credential.DeleteSLE(tecCtx, credentialKL, credentialEntry); result != ter.TesSUCCESS {
-				e.logger.Error("failed to re-delete expired credential", "result", result)
-			}
-		}
+		e.removeExpiredCredentials(st, tecTable, recoveredAccount, deleted.credentials)
 	}
 	if e.stateError() != nil {
 		return ter.TefEXCEPTION

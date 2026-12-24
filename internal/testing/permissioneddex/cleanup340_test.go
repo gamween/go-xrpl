@@ -18,15 +18,13 @@ import (
 )
 
 func TestPermissionedDEXCleanup340ExpiredCredentials(t *testing.T) {
-	for _, enabled := range []bool{false, true} {
+	for _, cleanup := range []struct{ fix340, fix351 bool }{{}, {fix340: true}, {fix340: true, fix351: true}} {
+		enabled := cleanup.fix340
 		for _, kind := range []string{"offer", "payment", "destination", "both"} {
-			t.Run(fmt.Sprintf("cleanup=%t/%s", enabled, kind), func(t *testing.T) {
+			t.Run(fmt.Sprintf("cleanup=%t/cleanup351=%t/%s", enabled, cleanup.fix351, kind), func(t *testing.T) {
 				env := jtx.NewTestEnv(t)
-				if enabled {
-					env.EnableFeature("fixCleanup3_4_0")
-				} else {
-					env.DisableFeature("fixCleanup3_4_0")
-				}
+				env.SetFeature("fixCleanup3_4_0", enabled)
+				env.SetFeature("fixCleanup3_5_1", cleanup.fix351)
 				dex := SetupPermissionedDEX(t, env)
 				members := []*jtx.Account{dex.Alice}
 				if kind == "destination" {
