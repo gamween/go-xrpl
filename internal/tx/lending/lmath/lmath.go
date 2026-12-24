@@ -24,6 +24,22 @@ type Asset struct {
 	Native   bool // XRP has its own maximum
 }
 
+// Rules are the amendments that change the lending math.
+type Rules struct {
+	FixCleanup3_1_3        bool
+	FixCleanup3_2_0        bool
+	FixCleanup3_4_0        bool
+	FixLendingProtocolV1_2 bool
+}
+
+// stepRounding is the mode of each step before a fee or a charge is rounded.
+func (r Rules) stepRounding() state.RoundingMode {
+	if r.FixLendingProtocolV1_2 {
+		return state.RoundDownward
+	}
+	return state.RoundToNearest
+}
+
 // N is a large-scale XRPLNumber, the type every lending computation runs on.
 type N = state.XRPLNumber
 
@@ -86,15 +102,11 @@ func roundPeriodicPayment(asset Asset, periodicPayment N, scale int) N {
 
 // tenthBipsOfValue returns value * tenthBips / 100000 (rippled tenthBipsOfValue).
 func tenthBipsOfValue(value N, tenthBips uint32) N {
-	if tenthBips == 0 || value.IsZero() {
-		return zeroLike(value)
-	}
-	return value.Mul(numULike(value, tenthBips)).Div(numULike(value, protocol.TenthBipsPerUnity))
+	return TenthBipsOfValueRounded(value, tenthBips, state.RoundToNearest)
 }
 
 // TenthBipsOfValueRounded returns value * tenthBips / 100000 with an explicit
-// rounding mode on the multiply and divide, mirroring rippled's NumberRoundModeGuard around the
-// broker cover-rate computations.
+// rounding mode on the multiply and divide.
 func TenthBipsOfValueRounded(value N, tenthBips uint32, mode state.RoundingMode) N {
 	if tenthBips == 0 || value.IsZero() {
 		return zeroLike(value)
@@ -136,9 +148,9 @@ func IsRounded(asset Asset, value N, scale int) bool {
 	return down.Equal(up)
 }
 
-func loanPeriodicRateLike(reference N, interestRate uint32, paymentInterval uint32) N {
-	return tenthBipsOfValue(numULike(reference, paymentInterval), interestRate).
-		Div(numULike(reference, protocol.SecondsInYear))
+func loanPeriodicRateLike(reference N, interestRate uint32, paymentInterval uint32, mode state.RoundingMode) N {
+	return TenthBipsOfValueRounded(numULike(reference, paymentInterval), interestRate, mode).
+		DivRounded(numULike(reference, protocol.SecondsInYear), mode)
 }
 
 // computeRaisedRate returns (1 + periodicRate)^paymentsRemaining (rippled
@@ -183,16 +195,21 @@ func computePowerMinusOneHybrid(periodicRate N, paymentsRemaining uint32) N {
 
 // computePaymentFactor converts principal to a periodic payment amount (rippled
 // computePaymentFactor, eq. 6). Post-fixCleanup3_2_0 the (1+r)^n - 1 denominator
-// uses the hybrid evaluator, avoiding cancellation at near-zero rates.
-func computePaymentFactor(fix320 bool, periodicRate N, paymentsRemaining uint32) N {
+// uses the hybrid evaluator, avoiding cancellation at near-zero rates, or the
+// exact one with fixLendingProtocolV1_2.
+func computePaymentFactor(rules Rules, periodicRate N, paymentsRemaining uint32) N {
 	if paymentsRemaining == 0 {
 		return zeroLike(periodicRate)
 	}
 	if periodicRate.IsZero() {
 		return oneLike(periodicRate).Div(numULike(periodicRate, paymentsRemaining))
 	}
-	if fix320 {
-		raisedMinusOne := computePowerMinusOneHybrid(periodicRate, paymentsRemaining)
+	if rules.FixCleanup3_2_0 {
+		powerMinusOne := computePowerMinusOneHybrid
+		if rules.FixLendingProtocolV1_2 {
+			powerMinusOne = computePowerMinusOneExact
+		}
+		raisedMinusOne := powerMinusOne(periodicRate, paymentsRemaining)
 		return periodicRate.Mul(oneLike(periodicRate).Add(raisedMinusOne)).Div(raisedMinusOne)
 	}
 	raised := computeRaisedRate(periodicRate, paymentsRemaining)
@@ -201,46 +218,46 @@ func computePaymentFactor(fix320 bool, periodicRate N, paymentsRemaining uint32)
 
 // loanPeriodicPayment returns the standard amortized periodic payment (rippled
 // loanPeriodicPayment, eq. 7).
-func loanPeriodicPayment(fix320 bool, principalOutstanding N, periodicRate N, paymentsRemaining uint32) N {
+func loanPeriodicPayment(rules Rules, principalOutstanding N, periodicRate N, paymentsRemaining uint32) N {
 	if principalOutstanding.IsZero() || paymentsRemaining == 0 {
 		return zeroLike(principalOutstanding)
 	}
 	if periodicRate.IsZero() {
 		return principalOutstanding.Div(numULike(principalOutstanding, paymentsRemaining))
 	}
-	return principalOutstanding.Mul(computePaymentFactor(fix320, periodicRate, paymentsRemaining))
+	return principalOutstanding.Mul(computePaymentFactor(rules, periodicRate, paymentsRemaining))
 }
 
 // loanPrincipalFromPeriodicPayment reverse-computes principal from a periodic
 // payment (rippled loanPrincipalFromPeriodicPayment, eq. 10).
-func loanPrincipalFromPeriodicPayment(fix320 bool, periodicPayment N, periodicRate N, paymentsRemaining uint32) N {
+func loanPrincipalFromPeriodicPayment(rules Rules, periodicPayment N, periodicRate N, paymentsRemaining uint32) N {
 	if paymentsRemaining == 0 {
 		return zeroLike(periodicPayment)
 	}
 	if periodicRate.IsZero() {
 		return periodicPayment.Mul(numULike(periodicPayment, paymentsRemaining))
 	}
-	return periodicPayment.Div(computePaymentFactor(fix320, periodicRate, paymentsRemaining))
+	return periodicPayment.Div(computePaymentFactor(rules, periodicRate, paymentsRemaining))
 }
 
 // computeManagementFee returns the broker's fee on an interest amount, rounded
 // down to the asset scale (rippled computeManagementFee, eq. 32).
-func computeManagementFee(asset Asset, value N, managementFeeRate uint32, scale int) N {
-	return roundToAsset(asset, tenthBipsOfValue(value, managementFeeRate), scale, state.RoundDownward)
+func computeManagementFee(rules Rules, asset Asset, value N, managementFeeRate uint32, scale int) N {
+	return roundToAsset(asset, TenthBipsOfValueRounded(value, managementFeeRate, rules.stepRounding()), scale, state.RoundDownward)
 }
 
 // computeInterestAndFeeParts splits an interest amount into the net interest
 // (to the vault) and the management fee (to the broker) (rippled
 // computeInterestAndFeeParts, eq. 33).
-func computeInterestAndFeeParts(asset Asset, interest N, managementFeeRate uint32, scale int) (interestPart, feePart N) {
-	fee := computeManagementFee(asset, interest, managementFeeRate, scale)
+func computeInterestAndFeeParts(rules Rules, asset Asset, interest N, managementFeeRate uint32, scale int) (interestPart, feePart N) {
+	fee := computeManagementFee(rules, asset, interest, managementFeeRate, scale)
 	return interest.Sub(fee), fee
 }
 
 // loanLatePaymentInterest returns penalty interest accrued on an overdue payment
 // (rippled loanLatePaymentInterest, eq. 16). now is the parent close time in
 // seconds since the Ripple epoch.
-func loanLatePaymentInterest(principalOutstanding N, lateInterestRate uint32, now uint32, nextPaymentDueDate uint32) N {
+func loanLatePaymentInterest(principalOutstanding N, lateInterestRate uint32, now uint32, nextPaymentDueDate uint32, mode state.RoundingMode) N {
 	if principalOutstanding.IsZero() || lateInterestRate == 0 {
 		return zeroLike(principalOutstanding)
 	}
@@ -248,13 +265,13 @@ func loanLatePaymentInterest(principalOutstanding N, lateInterestRate uint32, no
 		return zeroLike(principalOutstanding)
 	}
 	secondsOverdue := now - nextPaymentDueDate
-	rate := loanPeriodicRateLike(principalOutstanding, lateInterestRate, secondsOverdue)
-	return principalOutstanding.Mul(rate)
+	rate := loanPeriodicRateLike(principalOutstanding, lateInterestRate, secondsOverdue, mode)
+	return principalOutstanding.MulRounded(rate, mode)
 }
 
 // loanAccruedInterest returns interest accrued since the last payment (rippled
 // loanAccruedInterest, eq. 27). Returns zero if the loan is paid ahead.
-func loanAccruedInterest(principalOutstanding N, periodicRate N, now uint32, startDate uint32, prevPaymentDate uint32, paymentInterval uint32) N {
+func loanAccruedInterest(principalOutstanding N, periodicRate N, now uint32, startDate uint32, prevPaymentDate uint32, paymentInterval uint32, mode state.RoundingMode) N {
 	if periodicRate.IsZero() || paymentInterval == 0 {
 		return zeroLike(principalOutstanding)
 	}
@@ -267,18 +284,16 @@ func loanAccruedInterest(principalOutstanding N, periodicRate N, now uint32, sta
 	}
 	secondsSinceLastPayment := now - lastPaymentDate
 	// Multiply before dividing to limit rounding error amplification.
-	return principalOutstanding.Mul(periodicRate).Mul(numULike(principalOutstanding, secondsSinceLastPayment)).Div(numULike(principalOutstanding, paymentInterval))
+	return principalOutstanding.MulRounded(periodicRate, mode).
+		MulRounded(numULike(principalOutstanding, secondsSinceLastPayment), mode).
+		DivRounded(numULike(principalOutstanding, paymentInterval), mode)
 }
 
 // ComputeFullPaymentInterest returns accrued interest plus prepayment penalty
 // for an early full payment (rippled computeFullPaymentInterest, eqs. 27-28).
-func ComputeFullPaymentInterest(theoreticalPrincipalOutstanding N, periodicRate N, now uint32, paymentInterval uint32, prevPaymentDate uint32, startDate uint32, closeInterestRate uint32) N {
-	accrued := loanAccruedInterest(theoreticalPrincipalOutstanding, periodicRate, now, startDate, prevPaymentDate, paymentInterval)
-	var penalty N
-	if closeInterestRate == 0 {
-		penalty = zeroLike(theoreticalPrincipalOutstanding)
-	} else {
-		penalty = tenthBipsOfValue(theoreticalPrincipalOutstanding, closeInterestRate)
-	}
-	return accrued.Add(penalty)
+func ComputeFullPaymentInterest(rules Rules, theoreticalPrincipalOutstanding N, periodicRate N, now uint32, paymentInterval uint32, prevPaymentDate uint32, startDate uint32, closeInterestRate uint32) N {
+	mode := rules.stepRounding()
+	accrued := loanAccruedInterest(theoreticalPrincipalOutstanding, periodicRate, now, startDate, prevPaymentDate, paymentInterval, mode)
+	penalty := TenthBipsOfValueRounded(theoreticalPrincipalOutstanding, closeInterestRate, mode)
+	return accrued.AddRounded(penalty, mode)
 }

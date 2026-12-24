@@ -273,15 +273,13 @@ func (l *LoanPay) Apply(ctx *tx.ApplyContext) ter.Result {
 
 	acc := loanToAccount(loan, ctx.Rules())
 	parts, t := lmath.LoanMakePayment(
+		mathRules(ctx.Rules()),
 		mAsset,
 		ctx.Config.ParentCloseTime,
 		acc,
 		uint32(b.ManagementFeeRate),
 		amountToLendNumForRules(l.Amount, ctx.Rules()),
 		l.paymentType(),
-		ctx.Rules().Enabled(amendment.FeatureFixCleanup3_1_3),
-		ctx.Rules().FixCleanup3_2_0Enabled(),
-		ctx.Rules().Enabled(amendment.FeatureFixCleanup3_4_0),
 	)
 	if t != ter.TesSUCCESS {
 		return t

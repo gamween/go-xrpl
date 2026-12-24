@@ -49,7 +49,7 @@ func TestComputePaymentFactor(t *testing.T) {
 		{"zero payments", num(5, -2), 0, num(0, 0)},
 	}
 	for _, tc := range cases {
-		eq(t, tc.name, computePaymentFactor(false, tc.rate, tc.n), tc.want)
+		eq(t, tc.name, computePaymentFactor(Rules{}, tc.rate, tc.n), tc.want)
 	}
 }
 
@@ -68,7 +68,7 @@ func TestLoanPeriodicPayment(t *testing.T) {
 		{"standard", num(1000, 0), stdRate, 3, num(389569066396123265, -15)},
 	}
 	for _, tc := range cases {
-		eq(t, tc.name, loanPeriodicPayment(false, tc.principal, tc.rate, tc.n), tc.want)
+		eq(t, tc.name, loanPeriodicPayment(Rules{}, tc.principal, tc.rate, tc.n), tc.want)
 	}
 }
 
@@ -87,7 +87,7 @@ func TestLoanPrincipalFromPeriodicPayment(t *testing.T) {
 		{"standard", num(389569066396123265, -15), stdRate, 3, num(1000, 0)},
 	}
 	for _, tc := range cases {
-		eq(t, tc.name, loanPrincipalFromPeriodicPayment(false, tc.payment, tc.rate, tc.n), tc.want)
+		eq(t, tc.name, loanPrincipalFromPeriodicPayment(Rules{}, tc.payment, tc.rate, tc.n), tc.want)
 	}
 }
 
@@ -106,7 +106,7 @@ func TestComputeInterestAndFeeParts(t *testing.T) {
 		{"10% fee", num(1000, 0), 10_000, num(900, 0), num(100, 0)},
 	}
 	for _, tc := range cases {
-		gotI, gotF := computeInterestAndFeeParts(iou, tc.interest, tc.rate, scale)
+		gotI, gotF := computeInterestAndFeeParts(Rules{}, iou, tc.interest, tc.rate, scale)
 		eq(t, tc.name+" interest", gotI, tc.wantInterest)
 		eq(t, tc.name+" fee", gotF, tc.wantFee)
 	}
@@ -128,7 +128,7 @@ func TestLoanLatePaymentInterest(t *testing.T) {
 		{"late", num(1000, 0), 100_000, 3000, 2000, num(317097919837645865, -19)},
 	}
 	for _, tc := range cases {
-		eq(t, tc.name, loanLatePaymentInterest(tc.principal, tc.rate, tc.now, tc.due), tc.want)
+		eq(t, tc.name, loanLatePaymentInterest(tc.principal, tc.rate, tc.now, tc.due, state.RoundToNearest), tc.want)
 	}
 }
 
@@ -146,23 +146,24 @@ func TestLoanMakePaymentDueDateBoundary(t *testing.T) {
 		}
 	}
 	asset := Asset{Integral: true}
+	fix340 := Rules{FixCleanup3_4_0: true}
 
 	// fixCleanup3_4_0 keeps the due close on time for regular payments and
 	// rejects the late-payment path until the following close.
-	if _, got := LoanMakePayment(asset, 100, newLoan(), 0, num(500, 0), PaymentRegular, false, false, true); got != ter.TesSUCCESS {
+	if _, got := LoanMakePayment(fix340, asset, 100, newLoan(), 0, num(500, 0), PaymentRegular); got != ter.TesSUCCESS {
 		t.Fatalf("fix340 regular payment at due date: got %v, want tesSUCCESS", got)
 	}
-	if _, got := LoanMakePayment(asset, 100, newLoan(), 0, num(500, 0), PaymentLate, false, false, true); got != ter.TecTOO_SOON {
+	if _, got := LoanMakePayment(fix340, asset, 100, newLoan(), 0, num(500, 0), PaymentLate); got != ter.TecTOO_SOON {
 		t.Fatalf("fix340 late payment at due date: got %v, want tecTOO_SOON", got)
 	}
-	if _, got := LoanMakePayment(asset, 101, newLoan(), 0, num(500, 0), PaymentRegular, false, false, true); got != ter.TecEXPIRED {
+	if _, got := LoanMakePayment(fix340, asset, 101, newLoan(), 0, num(500, 0), PaymentRegular); got != ter.TecEXPIRED {
 		t.Fatalf("fix340 regular payment after due date: got %v, want tecEXPIRED", got)
 	}
 
-	if _, got := LoanMakePayment(asset, 100, newLoan(), 0, num(500, 0), PaymentRegular, false, false, false); got != ter.TecEXPIRED {
+	if _, got := LoanMakePayment(Rules{}, asset, 100, newLoan(), 0, num(500, 0), PaymentRegular); got != ter.TecEXPIRED {
 		t.Fatalf("legacy regular payment at due date: got %v, want tecEXPIRED", got)
 	}
-	if _, got := LoanMakePayment(asset, 100, newLoan(), 0, num(500, 0), PaymentLate, false, false, false); got != ter.TesSUCCESS {
+	if _, got := LoanMakePayment(Rules{}, asset, 100, newLoan(), 0, num(500, 0), PaymentLate); got != ter.TesSUCCESS {
 		t.Fatalf("legacy late payment at due date: got %v, want tesSUCCESS", got)
 	}
 }
@@ -185,7 +186,7 @@ func TestLoanAccruedInterest(t *testing.T) {
 		{"standard", num(1000, 0), num(5, -2), 3000, 1000, 2000, month, num(1929012345679012346, -20)},
 	}
 	for _, tc := range cases {
-		eq(t, tc.name, loanAccruedInterest(tc.principal, tc.rate, tc.now, tc.start, tc.prev, tc.interval), tc.want)
+		eq(t, tc.name, loanAccruedInterest(tc.principal, tc.rate, tc.now, tc.start, tc.prev, tc.interval, state.RoundToNearest), tc.want)
 	}
 }
 
@@ -206,7 +207,7 @@ func TestComputeFullPaymentInterest(t *testing.T) {
 		{"standard", num(1000, 0), num(5, -2), 3000, month, 2000, 1000, 10_000, num(1000192901234567901, -16)},
 	}
 	for _, tc := range cases {
-		got := ComputeFullPaymentInterest(tc.principal, tc.rate, tc.now, tc.interval, tc.prev, tc.start, tc.closeRate)
+		got := ComputeFullPaymentInterest(Rules{}, tc.principal, tc.rate, tc.now, tc.interval, tc.prev, tc.start, tc.closeRate)
 		eq(t, tc.name, got, tc.want)
 	}
 }
@@ -214,7 +215,7 @@ func TestComputeFullPaymentInterest(t *testing.T) {
 func TestComputeOverpaymentComponents(t *testing.T) {
 	iou := Asset{Integral: false}
 	const scale = 1
-	c := computeOverpaymentComponents(iou, scale, num(1000, 0), 10_000, 50_000, 10_000)
+	c := computeOverpaymentComponents(Rules{}, iou, scale, num(1000, 0), 10_000, 50_000, 10_000)
 	eq(t, "untrackedManagementFee", c.UntrackedManagementFee, num(500, 0))
 	eq(t, "untrackedInterest", c.UntrackedInterest, num(90, 0))
 	eq(t, "trackedInterestPart", c.TrackedInterestPart(), num(90, 0))
@@ -234,14 +235,14 @@ func TestComputeOverpaymentComponents(t *testing.T) {
 // direct closed form, so the two states diverge.
 func TestComputePaymentFactor_HybridBothStates(t *testing.T) {
 	rate := num(5, -2)
-	if off, on := computePaymentFactor(false, rate, 3), computePaymentFactor(true, rate, 3); !off.Equal(on) {
+	if off, on := computePaymentFactor(Rules{}, rate, 3), computePaymentFactor(Rules{FixCleanup3_2_0: true}, rate, 3); !off.Equal(on) {
 		t.Fatalf("above threshold: off=%s on=%s must agree", off.String(), on.String())
 	}
 
 	tiny := num(1, -12)
 	const n = 100
-	off := computePaymentFactor(false, tiny, n)
-	on := computePaymentFactor(true, tiny, n)
+	off := computePaymentFactor(Rules{}, tiny, n)
+	on := computePaymentFactor(Rules{FixCleanup3_2_0: true}, tiny, n)
 	if off.Equal(on) {
 		t.Fatalf("near-zero rate: states must diverge (off=%s on=%s)", off.String(), on.String())
 	}
@@ -325,7 +326,7 @@ func TestCheckLoanGuardsUpwardPaymentCount(t *testing.T) {
 
 	t.Run("loan set inputs", func(t *testing.T) {
 		principal := parse(t, state.MantissaScaleLarge, "1000")
-		properties := ComputeLoanProperties(true, Asset{}, principal, 500, 3600, 12, 0, -12)
+		properties := ComputeLoanProperties(Rules{FixCleanup3_2_0: true}, Asset{}, principal, 500, 3600, 12, 0, -12)
 		eq(t, "periodic payment", properties.PeriodicPayment, parse(t, state.MantissaScaleLarge, "83.33364250408379297"))
 		eq(t, "value outstanding", properties.LoanState.ValueOutstanding, parse(t, state.MantissaScaleLarge, "1000.003710049006"))
 		if properties.LoanScale != -12 {

@@ -75,13 +75,13 @@ func doPayment(payment ExtendedPaymentComponents, loan *LoanAccount) LoanPayment
 // computeLatePayment builds the components for a late payment (rippled
 // computeLatePayment). Returns the failing tec (tecTOO_SOON /
 // tecINSUFFICIENT_PAYMENT) when the payment cannot be made.
-func computeLatePayment(asset Asset, now uint32, principalOutstanding N, nextDueDate uint32, periodic ExtendedPaymentComponents, lateInterestRate uint32, loanScale int, latePaymentFee, amount N, managementFeeRate uint32, fixCleanup340 bool) (ExtendedPaymentComponents, ter.Result) {
-	if !IsPaymentLate(now, nextDueDate, fixCleanup340) {
+func computeLatePayment(rules Rules, asset Asset, now uint32, principalOutstanding N, nextDueDate uint32, periodic ExtendedPaymentComponents, lateInterestRate uint32, loanScale int, latePaymentFee, amount N, managementFeeRate uint32) (ExtendedPaymentComponents, ter.Result) {
+	if !IsPaymentLate(now, nextDueDate, rules.FixCleanup3_4_0) {
 		return ExtendedPaymentComponents{}, ter.TecTOO_SOON
 	}
-	latePaymentInterest := loanLatePaymentInterest(principalOutstanding, lateInterestRate, now, nextDueDate)
+	latePaymentInterest := loanLatePaymentInterest(principalOutstanding, lateInterestRate, now, nextDueDate, rules.stepRounding())
 	interest := roundToAssetNearest(asset, latePaymentInterest, loanScale)
-	roundedLateInterest, roundedLateManagementFee := computeInterestAndFeeParts(asset, interest, managementFeeRate, loanScale)
+	roundedLateInterest, roundedLateManagementFee := computeInterestAndFeeParts(rules, asset, interest, managementFeeRate, loanScale)
 	late := newExtended(periodic.PaymentComponents,
 		periodic.UntrackedManagementFee.Add(latePaymentFee).Add(roundedLateManagementFee),
 		periodic.UntrackedInterest.Add(roundedLateInterest))
@@ -94,14 +94,14 @@ func computeLatePayment(asset Asset, now uint32, principalOutstanding N, nextDue
 // computeFullPayment builds the components for an early full payment (rippled
 // computeFullPayment). Returns tecKILLED (last payment can't be full) or
 // tecINSUFFICIENT_PAYMENT.
-func computeFullPayment(fix320 bool, asset Asset, now uint32, principalOutstanding, managementFeeOutstanding, periodicPayment N, paymentRemaining, prevPaymentDate, startDate, paymentInterval, closeInterestRate uint32, loanScale int, totalInterestOutstanding, periodicRate, closePaymentFee, amount N, managementFeeRate uint32) (ExtendedPaymentComponents, ter.Result) {
+func computeFullPayment(rules Rules, asset Asset, now uint32, principalOutstanding, managementFeeOutstanding, periodicPayment N, paymentRemaining, prevPaymentDate, startDate, paymentInterval, closeInterestRate uint32, loanScale int, totalInterestOutstanding, periodicRate, closePaymentFee, amount N, managementFeeRate uint32) (ExtendedPaymentComponents, ter.Result) {
 	if paymentRemaining <= 1 {
 		return ExtendedPaymentComponents{}, ter.TecKILLED
 	}
-	theoreticalPrincipal := loanPrincipalFromPeriodicPayment(fix320, periodicPayment, periodicRate, paymentRemaining)
-	fullPaymentInterest := ComputeFullPaymentInterest(theoreticalPrincipal, periodicRate, now, paymentInterval, prevPaymentDate, startDate, closeInterestRate)
+	theoreticalPrincipal := loanPrincipalFromPeriodicPayment(rules, periodicPayment, periodicRate, paymentRemaining)
+	fullPaymentInterest := ComputeFullPaymentInterest(rules, theoreticalPrincipal, periodicRate, now, paymentInterval, prevPaymentDate, startDate, closeInterestRate)
 	interest := roundToAsset(asset, fullPaymentInterest, loanScale, state.RoundDownward)
-	roundedFullInterest, roundedFullManagementFee := computeInterestAndFeeParts(asset, interest, managementFeeRate, loanScale)
+	roundedFullInterest, roundedFullManagementFee := computeInterestAndFeeParts(rules, asset, interest, managementFeeRate, loanScale)
 	full := newExtended(
 		PaymentComponents{
 			TrackedValueDelta:         principalOutstanding.Add(totalInterestOutstanding).Add(managementFeeOutstanding),
@@ -120,15 +120,15 @@ func computeFullPayment(fix320 bool, asset Asset, now uint32, principalOutstandi
 // tryOverpayment re-amortizes the loan in a sandbox to validate an overpayment
 // (rippled detail::tryOverpayment). ok=false with err==tesSUCCESS means the
 // overpayment is silently ignored; err!=tesSUCCESS propagates.
-func tryOverpayment(fix320 bool, asset Asset, loanScale int, overpaymentComponents ExtendedPaymentComponents, roundedOldState LoanState, periodicPayment, periodicRate N, paymentRemaining uint32, managementFeeRate uint32) (parts LoanPaymentParts, props LoanProperties, ok bool, err ter.Result) {
-	theoreticalState := computeTheoreticalLoanState(fix320, periodicPayment, periodicRate, paymentRemaining, managementFeeRate)
+func tryOverpayment(rules Rules, asset Asset, loanScale int, overpaymentComponents ExtendedPaymentComponents, roundedOldState LoanState, periodicPayment, periodicRate N, paymentRemaining uint32, managementFeeRate uint32) (parts LoanPaymentParts, props LoanProperties, ok bool, err ter.Result) {
+	theoreticalState := computeTheoreticalLoanState(rules, periodicPayment, periodicRate, paymentRemaining, managementFeeRate)
 	errors := subStates(roundedOldState, theoreticalState)
 	newTheoreticalPrincipal := maxN(theoreticalState.PrincipalOutstanding.Sub(overpaymentComponents.TrackedPrincipalDelta), zeroLike(theoreticalState.PrincipalOutstanding))
-	newLoanProperties := ComputeLoanPropertiesRate(fix320, asset, newTheoreticalPrincipal, periodicRate, paymentRemaining, managementFeeRate, loanScale)
+	newLoanProperties := ComputeLoanPropertiesRate(rules, asset, newTheoreticalPrincipal, periodicRate, paymentRemaining, managementFeeRate, loanScale)
 	newTheoreticalState := addStateDeltas(
-		computeTheoreticalLoanState(fix320, newLoanProperties.PeriodicPayment, periodicRate, paymentRemaining, managementFeeRate),
+		computeTheoreticalLoanState(rules, newLoanProperties.PeriodicPayment, periodicRate, paymentRemaining, managementFeeRate),
 		errors)
-	if fix320 {
+	if rules.FixCleanup3_2_0 {
 		// Pin the new principal to the exact reduction (old principal minus the
 		// overpayment's principal portion) and re-derive the management fee from
 		// the exact interest gross, instead of the lossy (P*factor)/factor
@@ -168,9 +168,9 @@ func tryOverpayment(fix320 bool, asset Asset, loanScale int, overpaymentComponen
 
 // doOverpayment validates and commits an overpayment to the loan (rippled
 // detail::doOverpayment).
-func doOverpayment(fix320 bool, asset Asset, loanScale int, overpaymentComponents ExtendedPaymentComponents, loan *LoanAccount, periodicRate N, paymentRemaining uint32, managementFeeRate uint32) (LoanPaymentParts, bool, ter.Result) {
+func doOverpayment(rules Rules, asset Asset, loanScale int, overpaymentComponents ExtendedPaymentComponents, loan *LoanAccount, periodicRate N, paymentRemaining uint32, managementFeeRate uint32) (LoanPaymentParts, bool, ter.Result) {
 	loanState := ConstructLoanState(loan.TotalValueOutstanding, loan.PrincipalOutstanding, loan.ManagementFeeOutstanding)
-	parts, newProps, ok, err := tryOverpayment(fix320, asset, loanScale, overpaymentComponents, loanState, loan.PeriodicPayment, periodicRate, paymentRemaining, managementFeeRate)
+	parts, newProps, ok, err := tryOverpayment(rules, asset, loanScale, overpaymentComponents, loanState, loan.PeriodicPayment, periodicRate, paymentRemaining, managementFeeRate)
 	if !ok {
 		return LoanPaymentParts{}, false, err
 	}
@@ -188,11 +188,8 @@ func doOverpayment(fix320 bool, asset Asset, loanScale int, overpaymentComponent
 // LoanMakePayment applies a payment to the loan and returns the breakdown of
 // amounts paid, mutating loan in place (rippled loanMakePayment). now is the
 // parent close time in Ripple-epoch seconds. A result other than tesSUCCESS is a
-// failure; loan must not be persisted in that case. fixCleanupEnabled reflects
-// the fixCleanup3_1_3 amendment: when set, an overpayment Amount is truncated to
-// the loan scale so meaningless dust is not processed. fixCleanup340 controls the
-// exact due-date boundary for regular and late payments.
-func LoanMakePayment(asset Asset, now uint32, loan *LoanAccount, managementFeeRate uint32, amount N, paymentType LoanPaymentType, fixCleanupEnabled, fix320, fixCleanup340 bool) (LoanPaymentParts, ter.Result) {
+// failure; loan must not be persisted in that case.
+func LoanMakePayment(rules Rules, asset Asset, now uint32, loan *LoanAccount, managementFeeRate uint32, amount N, paymentType LoanPaymentType) (LoanPaymentParts, ter.Result) {
 	if loan.PaymentRemaining == 0 || loan.PrincipalOutstanding.IsZero() {
 		return LoanPaymentParts{}, ter.TecKILLED
 	}
@@ -200,16 +197,16 @@ func LoanMakePayment(asset Asset, now uint32, loan *LoanAccount, managementFeeRa
 		return LoanPaymentParts{}, ter.TecINTERNAL
 	}
 	loanScale := loan.LoanScale
-	periodicRate := loanPeriodicRateLike(loan.PrincipalOutstanding, loan.InterestRate, loan.PaymentInterval)
+	periodicRate := loanPeriodicRateLike(loan.PrincipalOutstanding, loan.InterestRate, loan.PaymentInterval, state.RoundToNearest)
 
-	if paymentType != PaymentLate && IsPaymentLate(now, loan.NextPaymentDueDate, fixCleanup340) {
+	if paymentType != PaymentLate && IsPaymentLate(now, loan.NextPaymentDueDate, rules.FixCleanup3_4_0) {
 		return LoanPaymentParts{}, ter.TecEXPIRED
 	}
 
 	if paymentType == PaymentFull {
 		closePaymentFee := roundToAssetNearest(asset, loan.ClosePaymentFee, loanScale)
 		roundedLoanState := ConstructLoanState(loan.TotalValueOutstanding, loan.PrincipalOutstanding, loan.ManagementFeeOutstanding)
-		full, t := computeFullPayment(fix320, asset, now, loan.PrincipalOutstanding, loan.ManagementFeeOutstanding, loan.PeriodicPayment,
+		full, t := computeFullPayment(rules, asset, now, loan.PrincipalOutstanding, loan.ManagementFeeOutstanding, loan.PeriodicPayment,
 			loan.PaymentRemaining, loan.PrevPaymentDueDate, loan.StartDate, loan.PaymentInterval, loan.CloseInterestRate,
 			loanScale, roundedLoanState.InterestDue, periodicRate, closePaymentFee, amount, managementFeeRate)
 		if t != ter.TesSUCCESS {
@@ -219,15 +216,15 @@ func LoanMakePayment(asset Asset, now uint32, loan *LoanAccount, managementFeeRa
 	}
 
 	periodicOf := func() ExtendedPaymentComponents {
-		return newExtended(computePaymentComponents(fix320, asset, loanScale, loan.TotalValueOutstanding, loan.PrincipalOutstanding,
+		return newExtended(computePaymentComponents(rules, asset, loanScale, loan.TotalValueOutstanding, loan.PrincipalOutstanding,
 			loan.ManagementFeeOutstanding, loan.PeriodicPayment, periodicRate, loan.PaymentRemaining, managementFeeRate),
 			loan.LoanServiceFee, zeroLike(loan.LoanServiceFee))
 	}
 	periodic := periodicOf()
 
 	if paymentType == PaymentLate {
-		late, t := computeLatePayment(asset, now, loan.PrincipalOutstanding, loan.NextPaymentDueDate, periodic,
-			loan.LateInterestRate, loanScale, loan.LatePaymentFee, amount, managementFeeRate, fixCleanup340)
+		late, t := computeLatePayment(rules, asset, now, loan.PrincipalOutstanding, loan.NextPaymentDueDate, periodic,
+			loan.LateInterestRate, loanScale, loan.LatePaymentFee, amount, managementFeeRate)
 		if t != ter.TesSUCCESS {
 			return LoanPaymentParts{}, t
 		}
@@ -254,7 +251,7 @@ func LoanMakePayment(asset Asset, now uint32, loan *LoanAccount, managementFeeRa
 	// Post-fixCleanup3_1_3: truncate the raw Amount to the loan scale before
 	// deriving the overpayment, so dust below the asset's precision is ignored.
 	roundedAmount := amount
-	if fixCleanupEnabled {
+	if rules.FixCleanup3_1_3 {
 		roundedAmount = RoundAssetTowardsZero(asset, amount, loanScale)
 	}
 	if paymentType == PaymentOverpayment && loan.HasOverpaymentFlag && loan.PaymentRemaining > 0 &&
@@ -263,13 +260,13 @@ func LoanMakePayment(asset Asset, now uint32, loan *LoanAccount, managementFeeRa
 		// Post-fixCleanup3_2_0: round the overpayment down to the loan scale; the
 		// result can be zero, in which case there is nothing to process.
 		overpayment := overpaymentRaw
-		if fix320 {
+		if rules.FixCleanup3_2_0 {
 			overpayment = roundToAsset(asset, overpaymentRaw, loanScale, state.RoundDownward)
 		}
-		if !fix320 || gtZero(overpayment) {
-			overpaymentComponents := computeOverpaymentComponents(asset, loanScale, overpayment, loan.OverpaymentInterestRate, loan.OverpaymentFee, managementFeeRate)
+		if !rules.FixCleanup3_2_0 || gtZero(overpayment) {
+			overpaymentComponents := computeOverpaymentComponents(rules, asset, loanScale, overpayment, loan.OverpaymentInterestRate, loan.OverpaymentFee, managementFeeRate)
 			if gtZero(overpaymentComponents.TrackedPrincipalDelta) {
-				oParts, ok, err := doOverpayment(fix320, asset, loanScale, overpaymentComponents, loan, periodicRate, loan.PaymentRemaining, managementFeeRate)
+				oParts, ok, err := doOverpayment(rules, asset, loanScale, overpaymentComponents, loan, periodicRate, loan.PaymentRemaining, managementFeeRate)
 				if ok {
 					totalParts.add(oParts)
 				} else if err != ter.TesSUCCESS {

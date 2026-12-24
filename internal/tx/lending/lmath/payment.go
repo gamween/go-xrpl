@@ -173,13 +173,13 @@ func ConstructLoanState(totalValue, principal, managementFee N) LoanState {
 
 // computeTheoreticalLoanState computes the full-precision loan state for a point
 // in the amortization schedule (rippled computeTheoreticalLoanState, eqs. 30-33).
-func computeTheoreticalLoanState(fix320 bool, periodicPayment, periodicRate N, paymentRemaining uint32, managementFeeRate uint32) LoanState {
+func computeTheoreticalLoanState(rules Rules, periodicPayment, periodicRate N, paymentRemaining uint32, managementFeeRate uint32) LoanState {
 	if paymentRemaining == 0 {
 		zero := zeroLike(periodicPayment)
 		return LoanState{zero, zero, zero, zero}
 	}
 	totalValueOutstanding := periodicPayment.Mul(numULike(periodicPayment, paymentRemaining))
-	principalOutstanding := loanPrincipalFromPeriodicPayment(fix320, periodicPayment, periodicRate, paymentRemaining)
+	principalOutstanding := loanPrincipalFromPeriodicPayment(rules, periodicPayment, periodicRate, paymentRemaining)
 	interestGross := totalValueOutstanding.Sub(principalOutstanding)
 	managementFee := tenthBipsOfValue(interestGross, managementFeeRate)
 	interestNet := interestGross.Sub(managementFee)
@@ -193,8 +193,8 @@ func computeTheoreticalLoanState(fix320 bool, periodicPayment, periodicRate N, p
 
 // ComputeLoanPropertiesRate derives a loan's properties from the periodic rate
 // (rippled computeLoanProperties, the Number-rate overload).
-func ComputeLoanPropertiesRate(fix320 bool, asset Asset, principalOutstanding N, periodicRate N, paymentsRemaining uint32, managementFeeRate uint32, minimumScale int) LoanProperties {
-	periodicPayment := loanPeriodicPayment(fix320, principalOutstanding, periodicRate, paymentsRemaining)
+func ComputeLoanPropertiesRate(rules Rules, asset Asset, principalOutstanding N, periodicRate N, paymentsRemaining uint32, managementFeeRate uint32, minimumScale int) LoanProperties {
+	periodicPayment := loanPeriodicPayment(rules, principalOutstanding, periodicRate, paymentsRemaining)
 
 	// Guard block: round the total value upward when interest is charged,
 	// to-nearest for a zero-rate loan. The scale is derived from that value.
@@ -211,13 +211,13 @@ func ComputeLoanPropertiesRate(fix320 bool, asset Asset, principalOutstanding N,
 
 	roundedPrincipal := roundToAssetNearest(asset, principalOutstanding, loanScale)
 	totalInterest := totalValueOutstanding.Sub(roundedPrincipal)
-	feeOwed := computeManagementFee(asset, totalInterest, managementFeeRate, loanScale)
+	feeOwed := computeManagementFee(rules, asset, totalInterest, managementFeeRate, loanScale)
 
-	startingState := computeTheoreticalLoanState(fix320, periodicPayment, periodicRate, paymentsRemaining, managementFeeRate)
+	startingState := computeTheoreticalLoanState(rules, periodicPayment, periodicRate, paymentsRemaining, managementFeeRate)
 	zero := zeroLike(principalOutstanding)
 	firstPaymentState := LoanState{zero, zero, zero, zero}
 	if paymentsRemaining >= 1 {
-		firstPaymentState = computeTheoreticalLoanState(fix320, periodicPayment, periodicRate, paymentsRemaining-1, managementFeeRate)
+		firstPaymentState = computeTheoreticalLoanState(rules, periodicPayment, periodicRate, paymentsRemaining-1, managementFeeRate)
 	}
 	firstPaymentPrincipal := startingState.PrincipalOutstanding.Sub(firstPaymentState.PrincipalOutstanding)
 
@@ -231,9 +231,9 @@ func ComputeLoanPropertiesRate(fix320 bool, asset Asset, principalOutstanding N,
 
 // ComputeLoanProperties derives a loan's properties from the annualized interest
 // rate and payment interval (rippled computeLoanProperties, the rate overload).
-func ComputeLoanProperties(fix320 bool, asset Asset, principalOutstanding N, interestRate uint32, paymentInterval uint32, paymentsRemaining uint32, managementFeeRate uint32, minimumScale int) LoanProperties {
-	periodicRate := loanPeriodicRateLike(principalOutstanding, interestRate, paymentInterval)
-	return ComputeLoanPropertiesRate(fix320, asset, principalOutstanding, periodicRate, paymentsRemaining, managementFeeRate, minimumScale)
+func ComputeLoanProperties(rules Rules, asset Asset, principalOutstanding N, interestRate uint32, paymentInterval uint32, paymentsRemaining uint32, managementFeeRate uint32, minimumScale int) LoanProperties {
+	periodicRate := loanPeriodicRateLike(principalOutstanding, interestRate, paymentInterval, state.RoundToNearest)
+	return ComputeLoanPropertiesRate(rules, asset, principalOutstanding, periodicRate, paymentsRemaining, managementFeeRate, minimumScale)
 }
 
 // CheckLoanGuards validates that a loan can be amortized as specified (rippled
@@ -263,10 +263,11 @@ func CheckLoanGuards(asset Asset, principalRequested N, expectInterest bool, pay
 
 // computeOverpaymentComponents computes the payment components for an overpayment
 // (rippled computeOverpaymentComponents, eqs. 20-22).
-func computeOverpaymentComponents(asset Asset, loanScale int, overpayment N, overpaymentInterestRate, overpaymentFeeRate, managementFeeRate uint32) ExtendedPaymentComponents {
-	overpaymentFee := roundToAssetNearest(asset, tenthBipsOfValue(overpayment, overpaymentFeeRate), loanScale)
-	interest := roundToAssetNearest(asset, tenthBipsOfValue(overpayment, overpaymentInterestRate), loanScale)
-	roundedInterest, roundedManagementFee := computeInterestAndFeeParts(asset, interest, managementFeeRate, loanScale)
+func computeOverpaymentComponents(rules Rules, asset Asset, loanScale int, overpayment N, overpaymentInterestRate, overpaymentFeeRate, managementFeeRate uint32) ExtendedPaymentComponents {
+	mode := rules.stepRounding()
+	overpaymentFee := roundToAssetNearest(asset, TenthBipsOfValueRounded(overpayment, overpaymentFeeRate, mode), loanScale)
+	interest := roundToAssetNearest(asset, TenthBipsOfValueRounded(overpayment, overpaymentInterestRate, mode), loanScale)
+	roundedInterest, roundedManagementFee := computeInterestAndFeeParts(rules, asset, interest, managementFeeRate, loanScale)
 	p := PaymentComponents{
 		TrackedValueDelta:         overpayment.Sub(overpaymentFee),
 		TrackedPrincipalDelta:     overpayment.Sub(roundedInterest).Sub(roundedManagementFee).Sub(overpaymentFee),
@@ -279,7 +280,7 @@ func computeOverpaymentComponents(asset Asset, loanScale int, overpayment N, ove
 // computePaymentComponents splits a scheduled periodic payment into principal,
 // interest, and management-fee components, correcting accumulated rounding
 // (rippled computePaymentComponents).
-func computePaymentComponents(fix320 bool, asset Asset, scale int, totalValueOutstanding, principalOutstanding, managementFeeOutstanding, periodicPayment, periodicRate N, paymentRemaining uint32, managementFeeRate uint32) PaymentComponents {
+func computePaymentComponents(rules Rules, asset Asset, scale int, totalValueOutstanding, principalOutstanding, managementFeeOutstanding, periodicPayment, periodicRate N, paymentRemaining uint32, managementFeeRate uint32) PaymentComponents {
 	roundedPeriodicPayment := roundPeriodicPayment(asset, periodicPayment, scale)
 
 	if paymentRemaining == 1 || totalValueOutstanding.Cmp(roundedPeriodicPayment) <= 0 {
@@ -291,12 +292,12 @@ func computePaymentComponents(fix320 bool, asset Asset, scale int, totalValueOut
 		}
 	}
 
-	trueTarget := computeTheoreticalLoanState(fix320, periodicPayment, periodicRate, paymentRemaining-1, managementFeeRate)
+	trueTarget := computeTheoreticalLoanState(rules, periodicPayment, periodicRate, paymentRemaining-1, managementFeeRate)
 	// Post-fixCleanup3_2_0: round principal up and interest down so that at a
 	// coarse scale principal sticks at its floor (until the final payment clears
 	// it) while interest absorbs each payment. Pre-amendment both round to nearest.
 	principalMode, interestMode := state.RoundToNearest, state.RoundToNearest
-	if fix320 {
+	if rules.FixCleanup3_2_0 {
 		principalMode, interestMode = state.RoundUpward, state.RoundDownward
 	}
 	roundedTarget := LoanState{
