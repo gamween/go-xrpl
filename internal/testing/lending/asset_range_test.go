@@ -1,0 +1,219 @@
+package lending_test
+
+import (
+	"encoding/hex"
+	"math"
+	"strings"
+	"testing"
+
+	"github.com/LeJamon/go-xrpl/amendment"
+	jtx "github.com/LeJamon/go-xrpl/internal/testing"
+	mpttest "github.com/LeJamon/go-xrpl/internal/testing/mpt"
+	"github.com/LeJamon/go-xrpl/internal/tx"
+	"github.com/LeJamon/go-xrpl/internal/tx/lending"
+	"github.com/LeJamon/go-xrpl/internal/tx/ter"
+	"github.com/LeJamon/go-xrpl/internal/tx/vault"
+	"github.com/LeJamon/go-xrpl/keylet"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	vaultVersionLegacy = uint8(0)
+	rangeLoanInterval  = uint32(943_000_000)
+)
+
+type rangeFixture struct {
+	env             *jtx.TestEnv
+	owner, borrower *jtx.Account
+	vaultID         string
+	vaultKey        keylet.Keylet
+	brokerID        string
+	brokerKey       keylet.Keylet
+}
+
+func newVersionedLendingEnv(t *testing.T, version uint8) *jtx.TestEnv {
+	t.Helper()
+	env := newLendingEnv(t)
+	if version >= vault.VaultVersionCashBasis {
+		env.EnableFeature("LendingProtocolV1_1")
+	}
+	if version >= vault.VaultVersionFixedPrecision {
+		env.EnableFeature("LendingProtocolV1_3")
+		env.EnableFeature("fixCleanup3_4_0")
+	}
+	env.Close()
+	return env
+}
+
+func newXRPRangeBroker(t *testing.T, version uint8, deposit int64, configure ...func(*lending.LoanBrokerSet)) *rangeFixture {
+	t.Helper()
+	env := newVersionedLendingEnv(t, version)
+	owner, borrower := jtx.NewAccount("range-owner"), jtx.NewAccount("range-borrower")
+	env.FundAmount(owner, 60_000_000_000_000_000)
+	env.FundAmount(borrower, 10_000_000_000_000)
+	env.Close()
+	return newRangeBroker(t, env, owner, borrower, tx.Asset{Currency: "XRP"}, tx.NewXRPAmount(deposit), configure...)
+}
+
+func newRangeBroker(t *testing.T, env *jtx.TestEnv, owner, borrower *jtx.Account, asset tx.Asset, deposit tx.Amount, configure ...func(*lending.LoanBrokerSet)) *rangeFixture {
+	t.Helper()
+	closedEnded := env.Rules().Enabled(amendment.FeatureLendingProtocolV1_1)
+	sequence := env.Seq(owner)
+	create := vault.NewVaultCreate(owner.Address, asset)
+	create.Common.Fee = reserveIncrement
+	kind, subscription := vault.VaultKindClosedEnded, env.NowRipple()+60
+	redemption := subscription + rangeLoanInterval + 3_000_000
+	if closedEnded {
+		create.VaultKind, create.SubscriptionDate, create.RedemptionDate = &kind, &subscription, &redemption
+	}
+	jtx.RequireTxSuccess(t, env.Submit(create))
+	f := &rangeFixture{
+		env: env, owner: owner, borrower: borrower,
+		vaultID: vaultID(owner, sequence), vaultKey: keylet.Vault(owner.AccountID(), sequence),
+	}
+	jtx.RequireTxSuccess(t, env.Submit(vault.NewVaultDeposit(owner.Address, f.vaultID, deposit)))
+	if closedEnded {
+		env.CloseToParentCloseTime(subscription + 1)
+	}
+
+	sequence = env.Seq(owner)
+	broker := lending.NewLoanBrokerSet(owner.Address, f.vaultID)
+	for _, apply := range configure {
+		apply(broker)
+	}
+	jtx.RequireTxSuccess(t, env.Submit(broker))
+	env.Close()
+	f.brokerID, f.brokerKey = brokerID(owner, sequence), keylet.LoanBroker(owner.AccountID(), sequence)
+	return f
+}
+
+func (f *rangeFixture) submitLoan(t *testing.T, principal string, configure func(*lending.LoanSet)) jtx.TxResult {
+	t.Helper()
+	total := uint32(1)
+	set := lending.NewLoanSet(f.borrower.Address, f.brokerID, principal)
+	set.PaymentTotal = &total
+	configure(set)
+	set.GetCommon().Fee = "20"
+	result := submitCounterSignedLoanSet(t, f.env, f.borrower, f.owner, set)
+	f.env.Close()
+	return result
+}
+
+func withLongFullRateInterest(set *lending.LoanSet) {
+	rate, interval := uint32(100_000), rangeLoanInterval
+	set.InterestRate, set.PaymentInterval = &rate, &interval
+}
+
+func TestLoanSetAboveXRPRangeOnLegacyVault(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		principal string
+		fullCover bool
+	}{
+		{name: "assets total", principal: "1600000000000000"},
+		{name: "debt total", principal: "1700000000000000"},
+		{name: "minimum cover", principal: "1700000000000000", fullCover: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newXRPRangeBroker(t, vaultVersionLegacy, 6_000_000_000_000_000, func(set *lending.LoanBrokerSet) {
+				if rate := uint32(100_000); tc.fullCover {
+					set.CoverRateMinimum, set.CoverRateLiquidation = &rate, &rate
+				}
+			})
+			if tc.fullCover {
+				jtx.RequireTxSuccess(t, f.env.Submit(lending.NewLoanBrokerCoverDeposit(
+					f.owner.Address, f.brokerID, tx.NewXRPAmount(50_000_000_000_000_000))))
+			}
+			jtx.RequireTxSuccess(t, f.submitLoan(t, "1600000000000000", withLongFullRateInterest))
+			vaultBefore, brokerBefore := decodeLendingEntry(t, f.env, f.vaultKey), decodeLendingEntry(t, f.env, f.brokerKey)
+
+			result := f.submitLoan(t, tc.principal, withLongFullRateInterest)
+			require.Equal(t, ter.TefEXCEPTION.String(), result.Code)
+			require.False(t, result.Applied)
+			require.Equal(t, vaultBefore, decodeLendingEntry(t, f.env, f.vaultKey))
+			require.Equal(t, brokerBefore, decodeLendingEntry(t, f.env, f.brokerKey))
+		})
+	}
+}
+
+func TestVaultDepositTakesAssetsTotalAboveXRPRangeOnLegacyVault(t *testing.T) {
+	f := newXRPRangeBroker(t, vaultVersionLegacy, 6_000_000_000_000_000)
+	jtx.RequireTxSuccess(t, f.submitLoan(t, "1600000000000000", withLongFullRateInterest))
+	before := decodeLendingEntry(t, f.env, f.vaultKey)
+
+	result := f.env.Submit(vault.NewVaultDeposit(f.owner.Address, f.vaultID, tx.NewXRPAmount(47_000_000_000_000_000)))
+	require.Equal(t, ter.TefEXCEPTION.String(), result.Code)
+	require.False(t, result.Applied)
+	require.Equal(t, before, decodeLendingEntry(t, f.env, f.vaultKey))
+}
+
+func TestLoanSetTotalValueAboveXRPRange(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		version uint8
+	}{
+		{"legacy", vaultVersionLegacy},
+		{"cash basis", vault.VaultVersionCashBasis},
+		{"fixed precision", vault.VaultVersionFixedPrecision},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newXRPRangeBroker(t, tc.version, 3_300_000_000_000_000)
+			result := f.submitLoan(t, "3300000000000000", withLongFullRateInterest)
+			require.Equal(t, ter.TefEXCEPTION.String(), result.Code)
+			require.False(t, result.Applied)
+		})
+	}
+}
+
+func TestLoanPayLateInterestAboveXRPRange(t *testing.T) {
+	const twentyFiveYears = 25 * 365 * 24 * 60 * 60
+	f := newXRPRangeBroker(t, vault.VaultVersionFixedPrecision, 5_000_000_000_000_000)
+	jtx.RequireTxSuccess(t, f.submitLoan(t, "5000000000000000", func(set *lending.LoanSet) {
+		rate, interval := uint32(100_000), uint32(600)
+		set.LateInterestRate, set.PaymentInterval = &rate, &interval
+	}))
+	loanKey := keylet.Loan(f.brokerKey.Key, 1)
+	dueDate, ok := decodeLendingEntry(t, f.env, loanKey)["NextPaymentDueDate"].(uint32)
+	require.True(t, ok)
+	f.env.CloseToParentCloseTime(dueDate + twentyFiveYears)
+
+	pay := lending.NewLoanPay(f.borrower.Address, strings.ToUpper(hex.EncodeToString(loanKey.Key[:])), tx.NewXRPAmount(5_000_000_000_000_000))
+	flags := lending.TfLoanLatePayment
+	pay.GetCommon().Flags = &flags
+	result := f.env.Submit(pay)
+	require.Equal(t, ter.TefEXCEPTION.String(), result.Code)
+	require.False(t, result.Applied)
+}
+
+func TestLoanBrokerCoverDepositAboveAssetRange(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		deposit int64
+	}{
+		{"XRP", 100_000_000_000_000_000},
+		{"MPT", math.MaxInt64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newVersionedLendingEnv(t, vault.VaultVersionFixedPrecision)
+			owner, issuer := jtx.NewAccount("range-owner"), jtx.NewAccount("range-issuer")
+			env.FundAmount(owner, 10_000_000_000)
+			env.FundAmount(issuer, 10_000_000_000)
+			asset, amount := tx.Asset{Currency: "XRP"}, tx.NewXRPAmount
+			if tc.name == "MPT" {
+				token := mpttest.NewMPTTester(t, env, issuer, mpttest.MPTInit{Holders: []*jtx.Account{owner}})
+				token.Create(mpttest.CreateOpts{Flags: mpttest.TfMPTCanTransfer})
+				token.Authorize(mpttest.AuthorizeOpts{Account: owner})
+				token.Pay(issuer, owner, 20_000)
+				asset, amount = tx.Asset{MPTIssuanceID: token.IssuanceID()}, token.MPTAmount
+			}
+			f := newRangeBroker(t, env, owner, issuer, asset, amount(1_000))
+			jtx.RequireTxSuccess(t, env.Submit(lending.NewLoanBrokerCoverDeposit(owner.Address, f.brokerID, amount(2))))
+			before := decodeLendingEntry(t, env, f.brokerKey)
+
+			result := env.Submit(lending.NewLoanBrokerCoverDeposit(owner.Address, f.brokerID, amount(tc.deposit)))
+			require.Equal(t, ter.TefEXCEPTION.String(), result.Code)
+			require.False(t, result.Applied)
+			require.Equal(t, before, decodeLendingEntry(t, env, f.brokerKey))
+		})
+	}
+}

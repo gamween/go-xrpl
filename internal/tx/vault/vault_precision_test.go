@@ -518,3 +518,35 @@ func TestCreditToPosteriorVaultScaleTruncatesIntegralAsset(t *testing.T) {
 		}
 	}
 }
+
+func TestCreditToPosteriorScale(t *testing.T) {
+	rules := precisionRules(true)
+	for _, tc := range []struct {
+		name      string
+		scale     uint8
+		reference string
+		raw       string
+		mode      state.RoundingMode
+		want      string
+	}{
+		{"floors to the base grid", 6, "100", "12345678e-7", state.RoundDownward, "1234567e-6"},
+		{"floors the sum across a power of ten", 6, "9999999999999999e-6", "11e-6", state.RoundDownward, "11e-6"},
+		{"keeps the exact raw amount in the sum", 6, "9e-6", "12345678901234561e-6", state.RoundDownward, "1234567890123456e-5"},
+		{"floors a twenty-digit sum", 6, "1234567890123456e-6", "9996e-10", state.RoundDownward, "0"},
+		{"floors the credit to sixteen digits", 7, "4218667505995833e-10", "4004426170440612e-8", state.RoundDownward, "4004426170440611e-8"},
+		{"is not negative just under a power of ten", 10, "9999999999999999e-10", "9970000001e-20", state.RoundDownward, "0"},
+		{"rounds an amount far below one unit up", 10, "9999999999999999e1", "1e-20", state.RoundUpward, "10"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := &VaultLending{
+				VaultInfo: VaultInfo{Asset: tx.Asset{Currency: "USD", Issuer: "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"}},
+				LEVersion: VaultVersionFixedPrecision,
+				Scale:     tc.scale,
+			}
+			got := CreditToPosteriorScale(v, mustVaultNumber(tc.reference, rules), mustVaultNumber(tc.raw, rules), tc.mode, rules)
+			if want := mustVaultNumber(tc.want, rules); got.Cmp(want) != 0 {
+				t.Fatalf("CreditToPosteriorScale() = %s, want %s", got, want)
+			}
+		})
+	}
+}

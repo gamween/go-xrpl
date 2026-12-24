@@ -2,6 +2,7 @@ package invariants
 
 import (
 	"encoding/hex"
+	"maps"
 	"strings"
 	"testing"
 
@@ -79,7 +80,7 @@ func vvTestAccount(t *testing.T, fill byte) ([20]byte, string) {
 	return id, addr
 }
 
-func vvCraftVaultAsset(t *testing.T, ownerAddr, pseudoAddr string, asset map[string]any, shareMPTID [24]byte, total, available, maximum, loss string) []byte {
+func vvCraftVaultAsset(t *testing.T, ownerAddr, pseudoAddr string, asset map[string]any, shareMPTID [24]byte, total, available, maximum, loss string, extra ...map[string]any) []byte {
 	t.Helper()
 	m := map[string]any{
 		"LedgerEntryType":   "Vault",
@@ -105,6 +106,9 @@ func vvCraftVaultAsset(t *testing.T, ownerAddr, pseudoAddr string, asset map[str
 	}
 	if loss != "" && loss != "0" {
 		m["LossUnrealized"] = loss
+	}
+	for _, fields := range extra {
+		maps.Copy(m, fields)
 	}
 	return mustEncode(t, m)
 }
@@ -1118,6 +1122,67 @@ func TestFixedPrecisionAssetsDeployedRepresentability(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := fixedPrecisionAmountRepresentable(tt.asset, tt.value); got != tt.want {
 				t.Fatalf("fixedPrecisionAmountRepresentable(%s) = %v, want %v", tt.value, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestValidVault_FixedPrecisionBalanceDelta(t *testing.T) {
+	owner, ownerAddr := vvTestAccount(t, 0x11)
+	pseudo, pseudoAddr := vvTestAccount(t, 0x22)
+	issuer, issuerAddr := vvTestAccount(t, 0x33)
+	shareMPTID := keylet.MakeMPTID(1, pseudo)
+	craft := func(total, available string) []byte {
+		return vvCraftVaultAsset(t, ownerAddr, pseudoAddr, map[string]any{"currency": "USD", "issuer": issuerAddr},
+			shareMPTID, total, available, "", "", map[string]any{"LEVersion": 2, "Scale": 10, "AssetsDeployed": "400000"})
+	}
+	const beforeTotal, beforeAvailable = "1200000", "800000.0000000003"
+	amount := func(value string) map[string]any {
+		return map[string]any{"Amount": map[string]any{"currency": "USD", "issuer": issuerAddr, "value": value}}
+	}
+	withdraw := vvTx{txType: protocol.TxTypeVaultWithdraw, acct: ownerAddr, flat: map[string]any{"Destination": issuerAddr}}
+	clawback := vvTx{txType: protocol.TxTypeVaultClawback, acct: issuerAddr, flat: map[string]any{"Holder": ownerAddr}}
+	deposit := func(value string) vvTx {
+		return vvTx{txType: protocol.TxTypeVaultDeposit, acct: issuerAddr, flat: amount(value)}
+	}
+	for _, tc := range []struct {
+		name             string
+		tx               vvTx
+		holder           [20]byte
+		total, available string
+		balance          string
+		sharesAfter      uint64
+		want             string
+	}{
+		{"withdraw onto a finer total scale", withdraw, owner, "900000.0000000003", "500000.0000000003", "500000.0000000003", 995, ""},
+		{"withdraw below the total scale", withdraw, owner, "1200000", "800000.0000000001", "800000.0000000001", 995, ""},
+		{"withdraw takes one more from available", withdraw, owner, "900000.0000000002", "500000.0000000002", "500000.0000000003", 995, "withdrawal and assets available must add up"},
+		{"clawback onto a finer total scale", clawback, owner, "900000.0000000003", "500000.0000000003", "500000.0000000003", 995, ""},
+		{"clawback below the total scale", clawback, owner, "1200000", "800000.0000000001", "800000.0000000001", 995, ""},
+		{"clawback takes one more from available", clawback, owner, "900000.0000000002", "500000.0000000002", "500000.0000000003", 995, "clawback and assets available must add up"},
+		{"deposit below the total scale", deposit("0.0000000003"), issuer, "1200000", "800000.0000000006", "800000.0000000006", 1005, ""},
+		{"deposit adds one more to available", deposit("5"), issuer, "1200005", "800005.0000000004", "800005.0000000003", 1005, "deposit and assets available must add up"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entries := []InvariantEntry{
+				{EntryType: entry.TypeVault, Before: craft(beforeTotal, beforeAvailable), After: craft(tc.total, tc.available)},
+				vvIssuanceEntry(t, pseudo, shareMPTID, 1000, tc.sharesAfter),
+				vvMPTokenEntry(t, tc.holder, shareMPTID, 1000, tc.sharesAfter),
+				vvIOULineEntry(t, pseudo, issuer, beforeAvailable, tc.balance),
+			}
+			rules := amendment.NewRules([][32]byte{
+				amendment.FeatureSingleAssetVault,
+				amendment.FeatureLendingProtocolV1_1,
+				amendment.FeatureFixCleanup3_1_3,
+				amendment.FeatureFixCleanup3_2_0,
+				amendment.FeatureFixCleanup3_4_0,
+			})
+			got := ""
+			if violation := checkValidVault(tc.tx, TesSUCCESS, 0, entries, stubView{}, rules); violation != nil {
+				got = violation.Message
+			}
+			if got != tc.want {
+				t.Fatalf("checkValidVault = %q, want %q", got, tc.want)
 			}
 		})
 	}

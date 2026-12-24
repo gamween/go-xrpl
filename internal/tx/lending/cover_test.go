@@ -3,6 +3,7 @@ package lending
 import (
 	"testing"
 
+	"github.com/LeJamon/go-xrpl/amendment"
 	"github.com/LeJamon/go-xrpl/internal/ledger/state"
 	"github.com/LeJamon/go-xrpl/internal/tx"
 	"github.com/LeJamon/go-xrpl/internal/tx/lending/lmath"
@@ -23,8 +24,8 @@ func TestBrokerMinimumCover_AmendmentScale(t *testing.T) {
 	debt := lmath.Num(7, -3)
 	rate := uint32(33333)
 
-	postVaultScale := minimumBrokerCover(debt, rate, -6, false) // fixCleanup3_2_0 path
-	preDebtScale := brokerCoverRateAtScale(debt, rate, -9, false)
+	postVaultScale := minimumBrokerCover(debt, rate, -6, lmath.Asset{}) // fixCleanup3_2_0 path
+	preDebtScale := brokerCoverRateAtScale(debt, rate, -9, lmath.Asset{})
 	preRaw := brokerCoverRate(debt, rate)
 
 	if postVaultScale.Equal(preDebtScale) {
@@ -38,7 +39,7 @@ func TestBrokerMinimumCover_AmendmentScale(t *testing.T) {
 
 	// Integral assets round to whole units regardless of scale, so the fix is a
 	// no-op: 50% of 3 drops ceils to 2 in both eras.
-	postXRP := minimumBrokerCover(lmath.FromDrops(3), 50000, 0, true)
+	postXRP := minimumBrokerCover(lmath.FromDrops(3), 50000, 0, lmath.Asset{Integral: true, Native: true})
 	preXRP := brokerCoverRate(lmath.FromDrops(3), 50000)
 	if !postXRP.Equal(lmath.FromDrops(2)) {
 		t.Fatalf("integral post cover = %s, want 2", numStr(postXRP))
@@ -124,5 +125,29 @@ func TestCreditToPosteriorBrokerCoverScaleTruncatesIntegralAsset(t *testing.T) {
 		if got := creditToPosteriorBrokerCoverScale(v, b, lmath.Num(106, -1), nil); !got.Equal(lmath.FromDrops(10)) {
 			t.Errorf("broker cover credit for %+v = %s, want 10", asset, numStr(got))
 		}
+	}
+}
+
+func TestCreditToPosteriorBrokerCoverScaleJustUnderPowerOfTen(t *testing.T) {
+	rules := amendment.NewRules([][32]byte{amendment.FeatureLendingProtocol, amendment.FeatureFixCleanup3_4_0})
+	for _, tc := range []struct {
+		name  string
+		scale uint8
+		cover string
+		raw   lmath.N
+	}{
+		{"half a unit", 6, "9999999999999999e-6", lmath.Num(5, -7)},
+		{"almost one unit", 10, "9999999999999999e-10", lmath.Num(9970000001, -20)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := &vault.VaultLending{
+				VaultInfo: vault.VaultInfo{Asset: tx.Asset{Currency: "USD", Issuer: "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"}},
+				LEVersion: vault.VaultVersionFixedPrecision,
+				Scale:     tc.scale,
+			}
+			if got := creditToPosteriorBrokerCoverScale(v, &loanBrokerData{CoverAvailable: tc.cover}, tc.raw, rules); !got.IsZero() {
+				t.Fatalf("cover credit = %s, want zero", numStr(got))
+			}
+		})
 	}
 }

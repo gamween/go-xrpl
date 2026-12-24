@@ -111,11 +111,20 @@ func fixedCachedTotal(available, deployed state.XRPLNumber, integral bool) state
 	return total.RoundToAssetScale(false, total.AssetExponent(false, state.RoundDownward), state.RoundDownward)
 }
 
-func posteriorScale(v *VaultLending, reference, delta state.XRPLNumber, rules *amendment.Rules) int {
-	if v == nil {
-		return delta.AssetExponent(false, state.RoundToNearest)
-	}
+// PosteriorScale returns the grid reference lands on after delta, and panics when the sum is out of range.
+func PosteriorScale(v *VaultLending, reference, delta state.XRPLNumber, rules *amendment.Rules) int {
 	return vaultLiveScale(v, reference.Add(delta), rules)
+}
+
+// CreditToPosteriorScale returns the credit that takes reference to the sum with raw, rounded under mode.
+func CreditToPosteriorScale(v *VaultLending, reference, raw state.XRPLNumber, mode state.RoundingMode, rules *amendment.Rules) state.XRPLNumber {
+	if vaultAssetIntegral(v.Asset) {
+		return raw.RoundToAssetScale(true, 0, mode)
+	}
+	sum := reference.AddRounded(raw, mode)
+	// The grid comes from the sum that is rounded: another mode can reach the next power of ten.
+	rounded := sum.RoundToAssetScale(false, vaultLiveScale(v, sum, rules), mode)
+	return rounded.AddRounded(reference.Negate(), mode).RoundToAssetScale(false, state.MinExponent, mode)
 }
 
 // CreditToPosteriorVaultScale floors an inflow so the stored available balance
@@ -125,14 +134,7 @@ func CreditToPosteriorVaultScale(v *VaultLending, raw state.XRPLNumber, rules *a
 	if v == nil || !v.FixedPrecision() {
 		return raw
 	}
-	if vaultAssetIntegral(v.Asset) {
-		return raw.RoundToAssetScale(true, 0, state.RoundDownward)
-	}
-	reference := mustVaultNumber(v.AssetsAvailable, rules)
-	post := reference.AddRounded(raw, state.RoundDownward)
-	grid := posteriorScale(v, reference, raw, rules)
-	floored := post.RoundToAssetScale(false, grid, state.RoundDownward)
-	return floored.Sub(reference)
+	return CreditToPosteriorScale(v, mustVaultNumber(v.AssetsAvailable, rules), raw, state.RoundDownward, rules)
 }
 
 // RoundToPosteriorVaultScale rounds a vault cash amount at the scale selected
@@ -143,7 +145,7 @@ func RoundToPosteriorVaultScale(v *VaultLending, amount state.XRPLNumber, rules 
 		return amount
 	}
 	reference := v.AssetsTotalNumber(rules)
-	grid := posteriorScale(v, reference, amount, rules)
+	grid := PosteriorScale(v, reference, amount, rules)
 	return amount.RoundToAssetScale(false, grid, state.RoundTowardsZero)
 }
 
@@ -154,7 +156,7 @@ func DebitToPosteriorVaultScale(v *VaultLending, amount state.XRPLNumber, rules 
 		return amount
 	}
 	reference := mustVaultNumber(v.AssetsAvailable, rules)
-	grid := posteriorScale(v, reference, amount.Negate(), rules)
+	grid := PosteriorScale(v, reference, amount.Negate(), rules)
 	return amount.RoundToAssetScale(false, grid, state.RoundDownward)
 }
 
@@ -165,7 +167,7 @@ func CheckOptionalVaultInflow(v *VaultLending, rounded state.XRPLNumber, rules *
 		return ter.TesSUCCESS
 	}
 	base := VaultBaseScaleForLending(v, rules)
-	if posteriorScale(v, v.AssetsTotalNumber(rules), rounded, rules) != base {
+	if PosteriorScale(v, v.AssetsTotalNumber(rules), rounded, rules) != base {
 		return ter.TecLIMIT_EXCEEDED
 	}
 	limit := state.NewXRPLNumber(9, 15+base)

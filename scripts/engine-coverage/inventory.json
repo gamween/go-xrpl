@@ -3414,7 +3414,7 @@
           "tests": [
             {
               "name": "TestValidVault_StructuralViolations",
-              "line": 304
+              "line": 308
             }
           ],
           "kind": "Go source reference; execution is tracked separately"
@@ -13166,31 +13166,31 @@
           "tests": [
             {
               "name": "TestValidVault_EnforceGate",
-              "line": 350
+              "line": 354
             },
             {
               "name": "TestValidVault_FixedPrecisionBalanceWriters",
-              "line": 1231
+              "line": 1296
             },
             {
               "name": "TestValidVault_FixedPrecisionRejectsUnrepresentableAssetsDeployed",
-              "line": 1176
+              "line": 1241
             },
             {
               "name": "TestValidVault_FixedPrecisionZeroSharesRejectsAssetsDeployed",
-              "line": 1200
+              "line": 1265
             },
             {
               "name": "TestValidVault_IOUAssetReconciliation",
-              "line": 421
+              "line": 425
             },
             {
               "name": "TestValidVault_LegacyLossWriterRestrictionsRemain",
-              "line": 1279
+              "line": 1344
             },
             {
               "name": "TestValidVault_StructuralViolations",
-              "line": 250
+              "line": 254
             }
           ],
           "kind": "Go source reference; execution is tracked separately"
@@ -13376,7 +13376,7 @@
           "tests": [
             {
               "name": "TestValidVault_StructuralViolations",
-              "line": 314
+              "line": 318
             }
           ],
           "kind": "Go source reference; execution is tracked separately"
@@ -13551,8 +13551,12 @@
           "path": "internal/tx/invariants/vault_test.go",
           "tests": [
             {
+              "name": "TestValidVault_FixedPrecisionBalanceDelta",
+              "line": 1146
+            },
+            {
               "name": "TestValidVault_IOUAssetReconciliation",
-              "line": 431
+              "line": 435
             }
           ],
           "kind": "Go source reference; execution is tracked separately"
@@ -13795,27 +13799,31 @@
           "tests": [
             {
               "name": "TestValidVault_DirectCheckWithoutFeeContextDoesNotCreditDestination",
-              "line": 1018
+              "line": 1022
+            },
+            {
+              "name": "TestValidVault_FixedPrecisionBalanceDelta",
+              "line": 1143
             },
             {
               "name": "TestValidVault_IOUAssetReconciliation",
-              "line": 458
+              "line": 462
             },
             {
               "name": "TestValidVault_IOUScaleBoundaryAmendment",
-              "line": 550
+              "line": 554
             },
             {
               "name": "TestValidVault_IOUWithdrawDestinationRounding",
-              "line": 611
+              "line": 615
             },
             {
               "name": "TestValidVault_IOUWithdrawDevnetReplays",
-              "line": 816
+              "line": 820
             },
             {
               "name": "TestValidVault_ThirdPartyWithdrawTransferFee",
-              "line": 670
+              "line": 674
             }
           ],
           "kind": "Go source reference; execution is tracked separately"
@@ -13992,12 +14000,16 @@
           "path": "internal/tx/invariants/vault_test.go",
           "tests": [
             {
+              "name": "TestValidVault_FixedPrecisionBalanceDelta",
+              "line": 1144
+            },
+            {
               "name": "TestValidVault_IOUAssetReconciliation",
-              "line": 483
+              "line": 487
             },
             {
               "name": "TestValidVault_IOUScaleBoundaryAmendment",
-              "line": 564
+              "line": 568
             }
           ],
           "kind": "Go source reference; execution is tracked separately"
@@ -14587,14 +14599,14 @@
         "Preclaim": [
           {
             "path": "internal/tx/lending/loan_broker_apply.go",
-            "line": 261,
+            "line": 260,
             "symbol": "LoanBrokerDelete.Preclaim"
           }
         ],
         "Apply": [
           {
             "path": "internal/tx/lending/loan_broker_apply.go",
-            "line": 328,
+            "line": 326,
             "symbol": "LoanBrokerDelete.Apply"
           }
         ]
@@ -14778,14 +14790,14 @@
         "Preclaim": [
           {
             "path": "internal/tx/lending/loan_broker_apply.go",
-            "line": 423,
+            "line": 421,
             "symbol": "LoanBrokerCoverDeposit.Preclaim"
           }
         ],
         "Apply": [
           {
             "path": "internal/tx/lending/loan_broker_apply.go",
-            "line": 495,
+            "line": 493,
             "symbol": "LoanBrokerCoverDeposit.Apply"
           }
         ]
@@ -14957,14 +14969,14 @@
         "Preclaim": [
           {
             "path": "internal/tx/lending/loan_broker_apply.go",
-            "line": 551,
+            "line": 549,
             "symbol": "LoanBrokerCoverWithdraw.Preclaim"
           }
         ],
         "Apply": [
           {
             "path": "internal/tx/lending/loan_broker_apply.go",
-            "line": 693,
+            "line": 691,
             "symbol": "LoanBrokerCoverWithdraw.Apply"
           }
         ]
@@ -15129,14 +15141,14 @@
         "Preclaim": [
           {
             "path": "internal/tx/lending/loan_broker_apply.go",
-            "line": 816,
+            "line": 814,
             "symbol": "LoanBrokerCoverClawback.Preclaim"
           }
         ],
         "Apply": [
           {
             "path": "internal/tx/lending/loan_broker_apply.go",
-            "line": 908,
+            "line": 906,
             "symbol": "LoanBrokerCoverClawback.Apply"
           }
         ]
@@ -15518,7 +15530,7 @@
           "tests": [
             {
               "name": "TestValidVault_FixedPrecisionBalanceWriters",
-              "line": 1232
+              "line": 1297
             }
           ],
           "kind": "Go source reference; execution is tracked separately"
@@ -15760,14 +15772,14 @@
         "Preclaim": [
           {
             "path": "internal/tx/lending/loan_apply.go",
-            "line": 176,
+            "line": 175,
             "symbol": "LoanManage.Preclaim"
           }
         ],
         "Apply": [
           {
             "path": "internal/tx/lending/loan_apply.go",
-            "line": 231,
+            "line": 230,
             "symbol": "LoanManage.Apply"
           }
         ]
@@ -15880,15 +15892,15 @@
           "tests": [
             {
               "name": "TestValidVault_FixedPrecisionBalanceWriters",
-              "line": 1234
+              "line": 1299
             },
             {
               "name": "TestValidVault_FixedPrecisionLossUsesDeployedBalance",
-              "line": 1139
+              "line": 1204
             },
             {
               "name": "TestValidVault_LegacyLossWriterRestrictionsRemain",
-              "line": 1281
+              "line": 1346
             }
           ],
           "kind": "Go source reference; execution is tracked separately"
@@ -16091,11 +16103,11 @@
           "tests": [
             {
               "name": "TestValidVault_FixedPrecisionBalanceWriters",
-              "line": 1233
+              "line": 1298
             },
             {
               "name": "TestValidVault_LegacyLossWriterRestrictionsRemain",
-              "line": 1280
+              "line": 1345
             }
           ],
           "kind": "Go source reference; execution is tracked separately"
