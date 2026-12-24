@@ -13582,6 +13582,16 @@
           "kind": "Go source reference; execution is tracked separately"
         },
         {
+          "path": "internal/tx/invariants/vault_gain_paid_test.go",
+          "tests": [
+            {
+              "name": "TestValidVaultReceiverGainIsPaidFor",
+              "line": 65
+            }
+          ],
+          "kind": "Go source reference; execution is tracked separately"
+        },
+        {
           "path": "internal/tx/invariants/vault_test.go",
           "tests": [
             {
@@ -13829,6 +13839,16 @@
           "kind": "Go source reference; execution is tracked separately"
         },
         {
+          "path": "internal/tx/invariants/vault_gain_paid_test.go",
+          "tests": [
+            {
+              "name": "TestValidVaultReceiverGainIsPaidFor",
+              "line": 63
+            }
+          ],
+          "kind": "Go source reference; execution is tracked separately"
+        },
+        {
           "path": "internal/tx/invariants/vault_test.go",
           "tests": [
             {
@@ -13871,7 +13891,7 @@
             },
             {
               "name": "TestValidVaultZeroWithdrawalScope",
-              "line": 143
+              "line": 148
             }
           ],
           "kind": "Go source reference; execution is tracked separately"

@@ -91,6 +91,7 @@ func TestValidVaultZeroWithdrawalScope(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		cleanup     bool
+		without320  bool
 		lending     bool
 		beforeTotal string
 		afterTotal  string
@@ -107,6 +108,7 @@ func TestValidVaultZeroWithdrawalScope(t *testing.T) {
 		{name: "sender credit with distinct destination", cleanup: true, extra: "recipient", destination: destination, want: "withdrawal must change one destination balance"},
 		{name: "unchanged holder shares", cleanup: true, ownerAfter: 2, want: "withdrawal must decrease depositor shares"},
 		{name: "changed vault totals", cleanup: true, afterTotal: "11", want: "withdrawal and assets outstanding must add up"},
+		{name: "changed vault totals without fixCleanup3_2_0", cleanup: true, without320: true, afterTotal: "11", want: "withdrawal and assets outstanding must add up"},
 		{name: "vault credited", cleanup: true, extra: "vault", want: "withdrawal must decrease vault balance"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -136,6 +138,9 @@ func TestValidVaultZeroWithdrawalScope(t *testing.T) {
 			rules := savFixedRules()
 			if tc.cleanup {
 				rules = amendment.NewRules([][32]byte{amendment.FeatureSingleAssetVault, amendment.FeatureFixCleanup3_1_3, amendment.FeatureFixCleanup3_2_0, amendment.FeatureFixCleanup3_4_0})
+			}
+			if tc.without320 {
+				rules = amendment.NewRules([][32]byte{amendment.FeatureSingleAssetVault, amendment.FeatureFixCleanup3_1_3, amendment.FeatureFixCleanup3_4_0})
 			}
 			if tc.lending {
 				rules = dustExitRules()
