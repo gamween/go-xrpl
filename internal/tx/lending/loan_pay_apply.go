@@ -247,10 +247,13 @@ func (l *LoanPay) Apply(ctx *tx.ApplyContext) ter.Result {
 		mptutil.CheckDeepFrozen(ctx.View, b.Owner, asset) == ter.TesSUCCESS &&
 		mptutil.RequireAssetAuthAt(ctx.View, asset, b.Owner, mptutil.StrongAuth, ctx.Config.ParentCloseTime) == ter.TesSUCCESS
 	brokerPayee := b.Account
+	fixV12 := ctx.Rules().Enabled(amendment.FeatureFixLendingProtocolV1_2)
 	if sendFeeToOwner {
 		brokerPayee = b.Owner
-	} else if r := mptutil.CheckDeepFrozen(ctx.View, brokerPayee, asset); r != ter.TesSUCCESS {
-		return r
+	} else if !fixV12 {
+		if r := mptutil.CheckDeepFrozen(ctx.View, brokerPayee, asset); r != ter.TesSUCCESS {
+			return r
+		}
 	}
 
 	// Reverse any impairment before applying the payment.
@@ -356,6 +359,11 @@ func (l *LoanPay) Apply(ctx *tx.ApplyContext) ter.Result {
 		}
 	}
 	if toBroker.Signum() != 0 {
+		if fixV12 && !sendFeeToOwner {
+			if r := mptutil.CheckDeepFrozen(ctx.View, brokerPayee, asset); r != ter.TesSUCCESS {
+				return r
+			}
+		}
 		if brokerPayee == accountID {
 			if _, r := vault.AddEmptyHolding(ctx, brokerPayee, asset, ctx.Account.Balance); r != ter.TesSUCCESS && r != ter.TecDUPLICATE {
 				return r
