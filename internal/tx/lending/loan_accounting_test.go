@@ -3,6 +3,7 @@ package lending
 import (
 	"testing"
 
+	"github.com/LeJamon/go-xrpl/amendment"
 	"github.com/LeJamon/go-xrpl/internal/tx"
 	"github.com/LeJamon/go-xrpl/internal/tx/lending/lmath"
 	"github.com/LeJamon/go-xrpl/internal/tx/ter"
@@ -71,6 +72,7 @@ func TestLoanOriginationMaximumUsesAccountingModel(t *testing.T) {
 }
 
 func TestCreditLoanPayment(t *testing.T) {
+	rules := amendment.NewRules([][32]byte{amendment.FeatureLendingProtocol})
 	iou := tx.Asset{Currency: "USD"}
 	xrp := tx.Asset{Currency: "XRP"}
 	mpt := tx.Asset{MPTIssuanceID: "000000010000000000000000000000000000000000000001"}
@@ -100,7 +102,7 @@ func TestCreditLoanPayment(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			v := vault.VaultLending{VaultInfo: vault.VaultInfo{Asset: tc.asset}, AssetsAvailable: tc.available, AssetsTotal: tc.total}
 			before := v
-			require.Equal(t, tc.want, creditLoanPayment(&v, lendNum(tc.paid), lendNum(tc.totalDelta), nil))
+			require.Equal(t, tc.want, creditLoanPayment(&v, lendNum(tc.paid), lendNum(tc.totalDelta), rules))
 			if tc.want != ter.TesSUCCESS {
 				require.Equal(t, before, v)
 				return
