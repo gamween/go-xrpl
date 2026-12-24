@@ -13462,7 +13462,7 @@
         "Apply": [
           {
             "path": "internal/tx/vault/vault_deposit.go",
-            "line": 288,
+            "line": 307,
             "symbol": "VaultDeposit.Apply"
           }
         ]
@@ -13688,7 +13688,7 @@
         "Apply": [
           {
             "path": "internal/tx/vault/vault_withdraw.go",
-            "line": 442,
+            "line": 392,
             "symbol": "VaultWithdraw.Apply"
           }
         ]
@@ -13811,8 +13811,12 @@
           "path": "internal/tx/invariants/vault_zero_withdraw_test.go",
           "tests": [
             {
+              "name": "TestValidVaultDustExit",
+              "line": 57
+            },
+            {
               "name": "TestValidVaultZeroWithdrawalScope",
-              "line": 66
+              "line": 143
             }
           ],
           "kind": "Go source reference; execution is tracked separately"
@@ -13981,6 +13985,16 @@
             {
               "name": "TestValidVault_IOUScaleBoundaryAmendment",
               "line": 564
+            }
+          ],
+          "kind": "Go source reference; execution is tracked separately"
+        },
+        {
+          "path": "internal/tx/invariants/vault_zero_withdraw_test.go",
+          "tests": [
+            {
+              "name": "TestValidVaultDustExit",
+              "line": 58
             }
           ],
           "kind": "Go source reference; execution is tracked separately"

@@ -267,20 +267,39 @@ func clampDeposit(ctx *tx.ApplyContext, vd *vaultData, vinfo *VaultLending, tota
 	if result != ter.TesSUCCESS || integral {
 		return amount, result
 	}
-	issuer, ok := vaultAssetIssuer(vd)
-	if !ok {
+	dust, err := roundsToZeroForDepositor(ctx.View, ctx.AccountID, asset, amount, ctx.Rules())
+	if err != nil {
 		return amount, ter.TefINTERNAL
 	}
-	if ctx.AccountID != issuer {
-		holding, err := actualAssetHolding(ctx.View, ctx.AccountID, asset, ctx.Rules())
-		if err != nil {
-			return amount, ter.TefINTERNAL
-		}
-		if debitIsNonZeroDust(holding, amount, asset) {
-			return amount, ter.TecPRECISION_LOSS
-		}
+	if dust {
+		return amount, ter.TecPRECISION_LOSS
 	}
 	return amount, ter.TesSUCCESS
+}
+
+// roundsToZeroForDepositor reports whether amount is too small to change the depositor's stored balance.
+func roundsToZeroForDepositor(view tx.ReadOnlyLedgerView, depositor [20]byte, asset tx.Asset, amount state.XRPLNumber, rules *amendment.Rules) (bool, error) {
+	if asset.IsNative() || asset.IsMPT() {
+		return false, nil
+	}
+	issuer, err := state.DecodeAccountID(asset.Issuer)
+	if err != nil || depositor == issuer {
+		return false, err
+	}
+	holding, err := actualAssetHolding(view, depositor, asset, rules)
+	if err != nil {
+		return false, err
+	}
+	if debitIsNonZeroDust(holding, amount, asset) {
+		return true, nil
+	}
+	if !rules.Enabled(amendment.FeatureFixLendingProtocolV1_2) {
+		return false, nil
+	}
+	// ValidVault compares on the coarser grid, and a debit from a power of ten lands on a finer one.
+	after := holding.Sub(amount).RoundToAsset(false)
+	grid := max(holding.AssetExponent(false, state.RoundToNearest), after.AssetExponent(false, state.RoundToNearest))
+	return after.Sub(holding).RoundToAssetScale(false, grid, state.RoundToNearest).IsZero(), nil
 }
 
 // Apply mints shares to the depositor in exchange for the deposited asset.
