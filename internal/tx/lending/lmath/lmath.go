@@ -26,9 +26,10 @@ type Asset struct {
 
 // Rules are the amendments that change the lending math.
 type Rules struct {
-	FixCleanup3_1_3 bool
-	FixCleanup3_2_0 bool
-	FixCleanup3_4_0 bool
+	FixCleanup3_1_3        bool
+	FixCleanup3_2_0        bool
+	FixCleanup3_4_0        bool
+	FixLendingProtocolV1_2 bool
 }
 
 // N is a large-scale XRPLNumber, the type every lending computation runs on.
@@ -190,7 +191,8 @@ func computePowerMinusOneHybrid(periodicRate N, paymentsRemaining uint32) N {
 
 // computePaymentFactor converts principal to a periodic payment amount (rippled
 // computePaymentFactor, eq. 6). Post-fixCleanup3_2_0 the (1+r)^n - 1 denominator
-// uses the hybrid evaluator, avoiding cancellation at near-zero rates.
+// uses the hybrid evaluator, avoiding cancellation at near-zero rates, or the
+// exact one with fixLendingProtocolV1_2.
 func computePaymentFactor(rules Rules, periodicRate N, paymentsRemaining uint32) N {
 	if paymentsRemaining == 0 {
 		return zeroLike(periodicRate)
@@ -199,7 +201,11 @@ func computePaymentFactor(rules Rules, periodicRate N, paymentsRemaining uint32)
 		return oneLike(periodicRate).Div(numULike(periodicRate, paymentsRemaining))
 	}
 	if rules.FixCleanup3_2_0 {
-		raisedMinusOne := computePowerMinusOneHybrid(periodicRate, paymentsRemaining)
+		powerMinusOne := computePowerMinusOneHybrid
+		if rules.FixLendingProtocolV1_2 {
+			powerMinusOne = computePowerMinusOneExact
+		}
+		raisedMinusOne := powerMinusOne(periodicRate, paymentsRemaining)
 		return periodicRate.Mul(oneLike(periodicRate).Add(raisedMinusOne)).Div(raisedMinusOne)
 	}
 	raised := computeRaisedRate(periodicRate, paymentsRemaining)
