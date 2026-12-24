@@ -945,7 +945,8 @@ func (c *vvChecker) reconcileWithdrawAssets(beforeVault, afterVault vvVault, vau
 		return "withdrawal must change vault balance"
 	}
 
-	zeroDelta := vvDelta{delta: vvZero(c.numberScale), scale: 0}
+	// An untouched line has no rounding of its own: a zero amount has the finest scale.
+	zeroDelta := vvDelta{delta: vvZero(c.numberScale), scale: vaultAsset.zeroAmount().Exponent()}
 	if !ok {
 		maybeVaultDeltaAssets = zeroDelta
 	}
