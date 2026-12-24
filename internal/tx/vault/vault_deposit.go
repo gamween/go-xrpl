@@ -229,7 +229,7 @@ func vaultDepositEnforceShareAuthorization(ctx *tx.ApplyContext, issuance *state
 	return ensureHolderMPToken(ctx, ctx.AccountID, shareMPTID)
 }
 
-func vaultDepositExchange(assetsTotal, shareTotal, assets state.XRPLNumber, scale uint8, integral bool) (
+func vaultDepositExchange(exchange shareExchange, assets state.XRPLNumber) (
 	sharesCreated state.XRPLNumber,
 	assetsDeposited state.XRPLNumber,
 	shares uint64,
@@ -237,12 +237,12 @@ func vaultDepositExchange(assetsTotal, shareTotal, assets state.XRPLNumber, scal
 ) {
 	result = ter.TesSUCCESS
 	defer recoverVaultNumberOverflow(&result)
-	sharesCreated = assetsToSharesDeposit(assetsTotal, shareTotal, assets, scale)
+	sharesCreated = exchange.assetsToSharesDeposit(assets)
 	if sharesCreated.IsZero() {
 		return sharesCreated, assetsDeposited, 0, ter.TecPRECISION_LOSS
 	}
 	shares = uint64(sharesCreated.ToInt64WithMode(state.RoundTowardsZero))
-	assetsDeposited = sharesToAssetsDeposit(assetsTotal, shareTotal, sharesCreated, scale, integral)
+	assetsDeposited = exchange.sharesToAssetsDeposit(sharesCreated)
 	if assetsDeposited.Cmp(assets) > 0 {
 		return sharesCreated, assetsDeposited, 0, ter.TecINTERNAL
 	}
@@ -341,19 +341,7 @@ func (v *VaultDeposit) Apply(ctx *tx.ApplyContext) ter.Result {
 		}
 	}
 
-	shareTotalN := state.NewXRPLNumberScaled(
-		int64(issuance.OutstandingAmount),
-		0,
-		vaultNumberScale(rules),
-		state.RoundToNearest,
-	)
-	_, assetsDepositedN, shares, result := vaultDepositExchange(
-		assetsTotalN,
-		shareTotalN,
-		assetsN,
-		vd.Scale,
-		integral,
-	)
+	_, assetsDepositedN, shares, result := vaultDepositExchange(newShareExchange(vd, issuance.OutstandingAmount, rules), assetsN)
 	if result != ter.TesSUCCESS {
 		return result
 	}

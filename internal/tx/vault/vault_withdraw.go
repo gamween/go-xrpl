@@ -279,25 +279,12 @@ func (v *VaultWithdraw) sharesToAssetAmount(
 	waiveLoss bool,
 	rules *amendment.Rules,
 ) (tx.Amount, ter.Result) {
-	sharesN := tx.NumberContextForRules(rules).FromAmount(v.Amount, state.RoundToNearest)
-	assetsTotalN, _ := vaultNumberForRules(vd.AssetsTotal, rules)
-	if vd.LEVersion == VaultVersionFixedPrecision {
-		assetsTotalN = fixedTotal(mustVaultNumber(vd.AssetsAvailable, rules), mustVaultNumber(vd.AssetsDeployed, rules))
-	}
-	lossN, _ := vaultNumberForRules(vd.LossUnrealized, rules)
-	scale := vaultNumberScale(rules)
+	exchange := newShareExchange(vd, issuance.OutstandingAmount, rules)
 	if waiveLoss {
-		lossN = state.NewXRPLNumberScaled(0, 0, scale, state.RoundToNearest)
+		exchange = exchange.waiveLoss()
 	}
-	shareTotalN := state.NewXRPLNumberScaled(int64(issuance.OutstandingAmount), 0, scale, state.RoundToNearest)
 	asset := vaultAssetOf(vd)
-	assetsN := sharesToAssetsWithdraw(
-		assetsTotalN,
-		lossN,
-		shareTotalN,
-		sharesN,
-		asset.IsNative() || asset.IsMPT(),
-	)
+	assetsN := exchange.sharesToAssetsWithdraw(tx.NumberContextForRules(rules).FromAmount(v.Amount, state.RoundToNearest))
 	switch {
 	case asset.IsNative():
 		drops := assetsN.ToInt64WithMode(state.RoundToNearest)
@@ -316,14 +303,8 @@ func aboveNativeMax(drops int64) bool {
 	return drops > limit || drops < -limit
 }
 
-func assetWithdrawalAmounts(
-	assetsTotal,
-	lossUnrealized,
-	shareTotal,
-	assets state.XRPLNumber,
-	integral, truncate bool,
-) (uint64, state.XRPLNumber, ter.Result) {
-	sharesRedeemed := assetsToSharesWithdraw(assetsTotal, lossUnrealized, shareTotal, assets, truncate)
+func assetWithdrawalAmounts(exchange shareExchange, assets state.XRPLNumber, truncate bool) (uint64, state.XRPLNumber, ter.Result) {
+	sharesRedeemed := exchange.assetsToSharesWithdraw(assets, truncate)
 	shares := sharesRedeemed.ToInt64WithMode(state.RoundTowardsZero)
 	if shares == 0 {
 		return 0, state.XRPLNumber{}, ter.TecPRECISION_LOSS
@@ -331,14 +312,7 @@ func assetWithdrawalAmounts(
 	if shares < 0 {
 		return 0, state.XRPLNumber{}, ter.TecINTERNAL
 	}
-	assetsWithdrawn := sharesToAssetsWithdraw(
-		assetsTotal,
-		lossUnrealized,
-		shareTotal,
-		sharesRedeemed,
-		integral,
-	)
-	return uint64(shares), assetsWithdrawn, ter.TesSUCCESS
+	return uint64(shares), exchange.sharesToAssetsWithdraw(sharesRedeemed), ter.TesSUCCESS
 }
 
 func (v *VaultWithdraw) withdrawalAmounts(
@@ -355,25 +329,15 @@ func (v *VaultWithdraw) withdrawalAmounts(
 	result = ter.TesSUCCESS
 
 	rules := ctx.Rules()
-	numberScale := vaultNumberScale(rules)
-	assetsTotalN, _ = vaultNumberForRules(vd.AssetsTotal, rules)
+	exchange := newShareExchange(vd, issuance.OutstandingAmount, rules)
+	assetsTotalN = exchange.assetsTotal
 	availN, _ = vaultNumberForRules(vd.AssetsAvailable, rules)
-	if vd.LEVersion == VaultVersionFixedPrecision {
-		assetsTotalN = fixedTotal(availN, mustVaultNumber(vd.AssetsDeployed, rules))
-	}
-	lossN, _ := vaultNumberForRules(vd.LossUnrealized, rules)
-	shareTotalN := state.NewXRPLNumberScaled(
-		int64(issuance.OutstandingAmount),
-		0,
-		numberScale,
-		state.RoundToNearest,
-	)
 
 	fix320 = rules.FixCleanup3_2_0Enabled()
 	asset := vaultAssetOf(vd)
 	integral := asset.IsNative() || asset.IsMPT()
 	if fix320 && isSoleShareholder(ctx.View, ctx.AccountID, vd.ShareMPTID, issuance.OutstandingAmount) {
-		lossN = state.NewXRPLNumberScaled(0, 0, numberScale, state.RoundToNearest)
+		exchange = exchange.waiveLoss()
 	}
 
 	defer recoverVaultNumberOverflow(&result)
@@ -385,16 +349,10 @@ func (v *VaultWithdraw) withdrawalAmounts(
 			units, _ := v.Amount.MPTRaw()
 			shares = uint64(units)
 		}
-		assetsWithdrawnN = sharesToAssetsWithdraw(
-			assetsTotalN,
-			lossN,
-			shareTotalN,
-			amountN,
-			integral,
-		)
+		assetsWithdrawnN = exchange.sharesToAssetsWithdraw(amountN)
 	} else {
 		assetsN := addTransferFee(amountN, integral, rate, ctx.NumberContext())
-		shares, assetsWithdrawnN, result = assetWithdrawalAmounts(assetsTotalN, lossN, shareTotalN, assetsN, integral, rules.FixCleanup3_4_0Enabled())
+		shares, assetsWithdrawnN, result = assetWithdrawalAmounts(exchange, assetsN, rules.FixCleanup3_4_0Enabled())
 		if result != ter.TesSUCCESS {
 			return assetsTotalN, availN, assetsWithdrawnN, 0, fix320, result
 		}
@@ -409,7 +367,7 @@ func (v *VaultWithdraw) withdrawalAmounts(
 	}
 
 	if rules.Enabled(amendment.FeatureFixCleanup3_4_0) && shares != issuance.OutstandingAmount {
-		if v.amountIsShares(vd) && assetsWithdrawnN.IsZero() && !assetsTotalN.Sub(lossN).IsZero() {
+		if v.amountIsShares(vd) && assetsWithdrawnN.IsZero() && !exchange.assetsTotalForWithdrawal().IsZero() {
 			return assetsTotalN, availN, assetsWithdrawnN, shares, fix320, ter.TecPRECISION_LOSS
 		}
 		dustBase := assetsTotalN

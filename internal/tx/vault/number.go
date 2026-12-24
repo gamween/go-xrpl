@@ -113,66 +113,22 @@ func clampToAssetsTotalScale(total, delta state.XRPLNumber, integral bool) (actu
 	return actual, result
 }
 
+func zeroAmount(asset tx.Asset) tx.Amount {
+	if asset.IsMPT() {
+		return state.NewMPTAmountWithIssuanceID(0, "", asset.MPTIssuanceID)
+	}
+	return tx.Amount{Native: asset.IsNative(), Currency: asset.Currency, Issuer: asset.Issuer}
+}
+
 func debitIsNonZeroDust(total, amount state.XRPLNumber, asset tx.Asset) bool {
 	if amount.IsZero() {
 		return false
 	}
-	prototype := tx.Amount{Native: asset.IsNative(), Currency: asset.Currency, Issuer: asset.Issuer}
-	if asset.IsMPT() {
-		prototype = state.NewMPTAmountWithIssuanceID(0, "", asset.MPTIssuanceID)
-	}
+	prototype := zeroAmount(asset)
 	numbers := state.NewNumberContext(total.MantissaScale(), true)
 	after := numbers.ToAmount(total.Sub(amount), prototype, state.RoundToNearest)
 	before := numbers.ToAmount(total, prototype, state.RoundToNearest)
 	return after.Compare(before) == 0
-}
-
-// assetsToSharesDeposit converts a deposit of assets into freshly minted shares.
-// The share count is truncated toward zero. Reference: rippled View.cpp.
-func assetsToSharesDeposit(assetsTotal, shareTotal, assets state.XRPLNumber, scale uint8) state.XRPLNumber {
-	if assetsTotal.IsZero() {
-		return assets.Mul(pow10(scale)).Truncate()
-	}
-	return shareTotal.Mul(assets).Div(assetsTotal).Truncate()
-}
-
-// sharesToAssetsDeposit converts a share count back to assets on the deposit
-// path (used to verify the exchange does not exceed the offered amount).
-func sharesToAssetsDeposit(
-	assetsTotal, shareTotal, shares state.XRPLNumber,
-	scale uint8,
-	integral bool,
-) state.XRPLNumber {
-	if assetsTotal.IsZero() {
-		return shares.Div(pow10(scale)).RoundToAsset(integral)
-	}
-	return assetsTotal.Mul(shares).Div(shareTotal).RoundToAsset(integral)
-}
-
-// assetsToSharesWithdraw converts a withdrawal of assets into the shares that
-// must be redeemed. The effective asset total excludes unrealized losses.
-func assetsToSharesWithdraw(assetsTotal, lossUnrealized, shareTotal, assets state.XRPLNumber, truncate bool) state.XRPLNumber {
-	effective := assetsTotal.Sub(lossUnrealized)
-	if effective.IsZero() {
-		return effective
-	}
-	result := shareTotal.Mul(assets).Div(effective)
-	if truncate {
-		return result.Truncate()
-	}
-	return result.RoundToAsset(true)
-}
-
-// sharesToAssetsWithdraw converts a share count into the assets it redeems.
-func sharesToAssetsWithdraw(
-	assetsTotal, lossUnrealized, shareTotal, shares state.XRPLNumber,
-	integral bool,
-) state.XRPLNumber {
-	effective := assetsTotal.Sub(lossUnrealized)
-	if effective.IsZero() {
-		return effective
-	}
-	return effective.Mul(shares).Div(shareTotal).RoundToAsset(integral)
 }
 
 func recoverVaultNumberOverflow(result *ter.Result) {

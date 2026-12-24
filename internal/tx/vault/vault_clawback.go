@@ -329,21 +329,15 @@ func (v *VaultClawback) clawbackAmounts(
 	result ter.Result,
 ) {
 	rules := ctx.Rules()
-	fix340 := rules.FixCleanup3_4_0Enabled()
-	numberScale := vaultNumberScale(rules)
-	assetsTotalN, _ = vaultNumberForRules(vd.AssetsTotal, rules)
+	exchange := newShareExchange(vd, issuance.OutstandingAmount, rules)
+	assetsTotalN = exchange.assetsTotal
 	availN, _ = vaultNumberForRules(vd.AssetsAvailable, rules)
-	if vd.LEVersion == VaultVersionFixedPrecision {
-		assetsTotalN = fixedTotal(availN, mustVaultNumber(vd.AssetsDeployed, rules))
-	}
-	asset := vaultAssetOf(vd)
-	integral := asset.IsNative() || asset.IsMPT()
-	assetsRecoveredN = state.NewXRPLNumberScaled(0, 0, numberScale, state.RoundToNearest)
+	assetsRecoveredN = zeroNumberForRules(rules)
 	if v.clawsBackShares(vd, accountID) {
 		sharesDestroyed = holderMPTBalance(ctx.View, vd.ShareMPTID, holderID)
 	} else {
 		assetsRecoveredN, sharesDestroyed, result = v.assetClawbackAmounts(
-			ctx, vd, issuance, holderID, assetsTotalN, availN, integral,
+			ctx, vd, issuance, holderID, exchange, availN,
 		)
 		if result != ter.TesSUCCESS {
 			return assetsTotalN, availN, assetsRecoveredN, sharesDestroyed, result
@@ -352,7 +346,7 @@ func (v *VaultClawback) clawbackAmounts(
 	if sharesDestroyed == 0 {
 		return assetsTotalN, availN, assetsRecoveredN, 0, ter.TecPRECISION_LOSS
 	}
-	if fix340 {
+	if rules.FixCleanup3_4_0Enabled() {
 		defer recoverVaultNumberOverflow(&result)
 		// A fixed-precision vault debits AssetsAvailable; other vaults debit
 		// AssetsTotal (VaultHelpers.cpp debitIsNonZeroDust).
@@ -360,7 +354,7 @@ func (v *VaultClawback) clawbackAmounts(
 		if vd.LEVersion == VaultVersionFixedPrecision {
 			dustBase = availN
 		}
-		if debitIsNonZeroDust(dustBase, assetsRecoveredN, asset) {
+		if debitIsNonZeroDust(dustBase, assetsRecoveredN, exchange.asset) {
 			return assetsTotalN, availN, assetsRecoveredN, sharesDestroyed, ter.TecPRECISION_LOSS
 		}
 	}
@@ -369,24 +363,22 @@ func (v *VaultClawback) clawbackAmounts(
 
 func (v *VaultClawback) assetClawbackAmounts(
 	ctx *tx.ApplyContext, vd *vaultData, issuance *state.MPTokenIssuanceData, holderID [20]byte,
-	assetsTotalN, availN state.XRPLNumber, integral bool,
+	exchange shareExchange, availN state.XRPLNumber,
 ) (assetsRecoveredN state.XRPLNumber, sharesDestroyed uint64, result ter.Result) {
 	rules := ctx.Rules()
 	numberScale := vaultNumberScale(rules)
-	shareTotalN := state.NewXRPLNumberScaled(int64(issuance.OutstandingAmount), 0, numberScale, state.RoundToNearest)
-	lossN, _ := vaultNumberForRules(vd.LossUnrealized, rules)
 	allShares := v.Amount == nil || v.Amount.IsZero()
 	if allShares && !rules.Enabled(amendment.FeatureFixCleanup3_1_3) {
 		held := holderMPTBalance(ctx.View, vd.ShareMPTID, holderID)
 		sharesN := state.NewXRPLNumberScaled(int64(held), 0, numberScale, state.RoundToNearest)
-		return sharesToAssetsWithdraw(assetsTotalN, lossN, shareTotalN, sharesN, integral), held, ter.TesSUCCESS
+		return exchange.sharesToAssetsWithdraw(sharesN), held, ter.TesSUCCESS
 	}
 
 	defer recoverVaultNumberOverflow(&result)
 	fix340 := rules.FixCleanup3_4_0Enabled()
 	waiveLoss := fix340 && isSoleShareholder(ctx.View, holderID, vd.ShareMPTID, issuance.OutstandingAmount)
 	if waiveLoss {
-		lossN = state.NewXRPLNumberScaled(0, 0, numberScale, state.RoundToNearest)
+		exchange = exchange.waiveLoss()
 	}
 	if allShares {
 		if waiveLoss {
@@ -395,34 +387,22 @@ func (v *VaultClawback) assetClawbackAmounts(
 			sharesDestroyed = holderMPTBalance(ctx.View, vd.ShareMPTID, holderID)
 		}
 		sharesN := state.NewXRPLNumberScaled(int64(sharesDestroyed), 0, numberScale, state.RoundToNearest)
-		assetsRecoveredN = sharesToAssetsWithdraw(assetsTotalN, lossN, shareTotalN, sharesN, integral)
+		assetsRecoveredN = exchange.sharesToAssetsWithdraw(sharesN)
 	} else {
 		amountN, err := amountToNumberForRules(*v.Amount, rules)
 		if err != nil {
 			return assetsRecoveredN, 0, ter.TefINTERNAL
 		}
-		sharesN := assetsToSharesWithdraw(assetsTotalN, lossN, shareTotalN, amountN, fix340)
+		sharesN := exchange.assetsToSharesWithdraw(amountN, fix340)
 		sharesDestroyed = uint64(sharesN.ToInt64WithMode(state.RoundTowardsZero))
-		assetsRecoveredN = sharesToAssetsWithdraw(
-			assetsTotalN,
-			lossN,
-			shareTotalN,
-			sharesN,
-			integral,
-		)
+		assetsRecoveredN = exchange.sharesToAssetsWithdraw(sharesN)
 	}
 
 	if assetsRecoveredN.Cmp(availN) > 0 {
 		assetsRecoveredN = availN
-		sharesN := assetsToSharesWithdraw(assetsTotalN, lossN, shareTotalN, availN, true)
+		sharesN := exchange.assetsToSharesWithdraw(availN, true)
 		sharesDestroyed = uint64(sharesN.ToInt64WithMode(state.RoundTowardsZero))
-		assetsRecoveredN = sharesToAssetsWithdraw(
-			assetsTotalN,
-			lossN,
-			shareTotalN,
-			sharesN,
-			integral,
-		)
+		assetsRecoveredN = exchange.sharesToAssetsWithdraw(sharesN)
 		if assetsRecoveredN.Cmp(availN) > 0 {
 			return assetsRecoveredN, sharesDestroyed, ter.TecINTERNAL
 		}
@@ -451,7 +431,7 @@ func (v *VaultClawback) assetClawbackAmounts(
 			}
 			return assetsRecoveredN, sharesDestroyed, ter.TesSUCCESS
 		}
-		assetsRecoveredN, result = clampToAssetsTotalScale(assetsTotalN, assetsRecoveredN.Negate(), integral)
+		assetsRecoveredN, result = clampToAssetsTotalScale(exchange.assetsTotal, assetsRecoveredN.Negate(), vaultAssetIntegral(exchange.asset))
 		return assetsRecoveredN, sharesDestroyed, result
 	}
 	return assetsRecoveredN, sharesDestroyed, ter.TesSUCCESS

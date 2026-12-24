@@ -97,7 +97,7 @@ func TestVaultCleanupDepositKeepsShareCount(t *testing.T) {
 	supply := state.NewXRPLNumber(1000000000, 0)
 	for _, amount := range []int64{1, 7, 1000, 10000000} {
 		requested := state.NewXRPLNumber(amount, 0)
-		minted, assetValue, shares, result := vaultDepositExchange(total, supply, requested, 6, false)
+		minted, assetValue, shares, result := vaultDepositExchange(shareExchange{assetsTotal: total, shareTotal: supply, asset: tx.Asset{Currency: "USD"}, scale: 6}, requested)
 		if result != ter.TesSUCCESS || shares == 0 {
 			t.Fatalf("exchange %d: %v", amount, result)
 		}
