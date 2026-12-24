@@ -171,11 +171,14 @@ func CheckOptionalVaultInflow(v *VaultLending, rounded state.XRPLNumber, rules *
 	if v == nil || !v.FixedPrecision() {
 		return ter.TesSUCCESS
 	}
-	base := VaultBaseScaleForLending(v, rules)
-	if PosteriorScale(v, v.AssetsTotalNumber(rules), rounded, rules) != base {
+	total := v.AssetsTotalNumber(rules)
+	if !IsRepresentable(v.Asset, total.Add(rounded)) {
 		return ter.TecLIMIT_EXCEEDED
 	}
-	capacity := v.AssetsTotalNumber(rules).AddRounded(mustVaultNumber(v.YieldUnrealized, rules), state.RoundTowardsZero)
+	if PosteriorScale(v, total, rounded, rules) != VaultBaseScaleForLending(v, rules) {
+		return ter.TecLIMIT_EXCEEDED
+	}
+	capacity := total.AddRounded(mustVaultNumber(v.YieldUnrealized, rules), state.RoundTowardsZero)
 	capacity = capacity.AddRounded(rounded, state.RoundTowardsZero)
 	if capacity.Cmp(vaultOpenLimit(v, rules)) > 0 {
 		return ter.TecLIMIT_EXCEEDED
@@ -261,6 +264,10 @@ func UpdateVaultFixedBalances(
 		return ter.TefBAD_LEDGER
 	}
 	if lossAfter.Cmp(deployedAfter) > 0 {
+		return ter.TecLIMIT_EXCEEDED
+	}
+	// Lent principal comes on top of the cash, so the total can be out of range while each balance fits.
+	if !IsRepresentable(vaultAssetOf(vd), fixedTotal(availableAfter, deployedAfter)) {
 		return ter.TecLIMIT_EXCEEDED
 	}
 	if !integral {
