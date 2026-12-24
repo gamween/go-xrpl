@@ -15389,7 +15389,7 @@
         "Apply": [
           {
             "path": "internal/tx/lending/loan_set_apply.go",
-            "line": 192,
+            "line": 196,
             "symbol": "LoanSet.Apply"
           }
         ]

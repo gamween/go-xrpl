@@ -1,13 +1,16 @@
 package lending_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/LeJamon/go-xrpl/codec/binarycodec"
 	"github.com/LeJamon/go-xrpl/internal/ledger/state"
 	jtx "github.com/LeJamon/go-xrpl/internal/testing"
+	mpttest "github.com/LeJamon/go-xrpl/internal/testing/mpt"
 	"github.com/LeJamon/go-xrpl/internal/tx/lending"
 	"github.com/LeJamon/go-xrpl/keylet"
+	"github.com/stretchr/testify/require"
 )
 
 func loanBrokerPseudoAccount(t *testing.T, f *loanSetAssetFixture) [20]byte {
@@ -160,4 +163,67 @@ func TestLoanSetBrokerDeepFreeze(t *testing.T) {
 		jtx.RequireTxSuccess(t, submitLoanSet(t, f, f.borrower, f.owner, false))
 		assertLoanSetOwnedObjects(t, f, f.borrower)
 	})
+}
+
+func TestLoanSetFrozenBroker(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		kind       string
+		freeze     func(*testing.T, *loanSetAssetFixture, *jtx.Account)
+		withoutFix string
+		withFix    string
+	}{
+		{
+			name: "regular freeze",
+			kind: "IOU",
+			freeze: func(_ *testing.T, f *loanSetAssetFixture, account *jtx.Account) {
+				f.env.FreezeTrustLine(f.issuer, account, "USD")
+			},
+			withoutFix: jtx.TesSUCCESS,
+			withFix:    jtx.TecFROZEN,
+		},
+		{
+			name: "deep freeze",
+			kind: "IOU",
+			freeze: func(t *testing.T, f *loanSetAssetFixture, account *jtx.Account) {
+				deepFreezeLoanSetTrustLine(t, f, account.AccountID())
+			},
+			withoutFix: jtx.TecFROZEN,
+			withFix:    jtx.TecFROZEN,
+		},
+		{
+			name: "MPT lock",
+			kind: "MPT",
+			freeze: func(_ *testing.T, f *loanSetAssetFixture, account *jtx.Account) {
+				f.token.Set(mpttest.SetOpts{Holder: account, Flags: mpttest.TfMPTLock})
+			},
+			withoutFix: jtx.TecLOCKED,
+			withFix:    jtx.TecLOCKED,
+		},
+	} {
+		for _, target := range []string{"owner", "pseudo-account"} {
+			for _, fix := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s %s fix=%t", target, tc.name, fix), func(t *testing.T) {
+					var flags []uint32
+					if tc.kind == "MPT" {
+						flags = append(flags, mpttest.TfMPTCanLock)
+					}
+					f := newLoanSetAssetFixtureWithEnv(t, newLendingV12Env(t, fix), tc.kind, true, flags...)
+					f.createHolding(f.owner)
+					account := f.owner
+					if target == "pseudo-account" {
+						account = jtx.NewAccountWithAddress(target, state.EncodeAccountIDSafe(loanBrokerPseudoAccount(t, f)))
+					}
+					tc.freeze(t, f, account)
+
+					want := tc.withoutFix
+					if fix {
+						want = tc.withFix
+					}
+					require.Equal(t, want, submitLoanSet(t, f, f.borrower, f.owner, false).Code)
+					require.Equal(t, want == jtx.TesSUCCESS, f.env.LedgerEntryExists(keylet.Loan(f.brokerKey, 1)))
+				})
+			}
+		}
+	}
 }

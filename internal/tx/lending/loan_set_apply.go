@@ -177,13 +177,17 @@ func (l *LoanSet) Preclaim(view tx.ReadOnlyLedgerView, config tx.EngineConfig) t
 	if r := mptutil.CheckFrozen(view, vinfo.Account, asset); r != ter.TesSUCCESS {
 		return r
 	}
-	if r := mptutil.CheckDeepFrozen(view, b.Account, asset); r != ter.TesSUCCESS {
+	checkBrokerFrozen := mptutil.CheckDeepFrozen
+	if rules.Enabled(amendment.FeatureFixLendingProtocolV1_2) {
+		checkBrokerFrozen = mptutil.CheckFrozen
+	}
+	if r := checkBrokerFrozen(view, b.Account, asset); r != ter.TesSUCCESS {
 		return r
 	}
 	if r := mptutil.CheckFrozen(view, borrower, asset); r != ter.TesSUCCESS {
 		return r
 	}
-	if r := mptutil.CheckDeepFrozen(view, b.Owner, asset); r != ter.TesSUCCESS {
+	if r := checkBrokerFrozen(view, b.Owner, asset); r != ter.TesSUCCESS {
 		return r
 	}
 	return ter.TesSUCCESS
