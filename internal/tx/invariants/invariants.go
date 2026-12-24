@@ -138,6 +138,13 @@ func WithParentCloseTime(view ReadView, parentCloseTime uint32) ReadView {
 	return parentCloseTimeView{ReadView: view, parentCloseTime: parentCloseTime}
 }
 
+func parentCloseTimeOf(view any) uint32 {
+	if provider, ok := view.(interface{ ParentCloseTime() uint32 }); ok {
+		return provider.ParentCloseTime()
+	}
+	return 0
+}
+
 // TxType is the transaction type code used by invariant checks. It aliases
 // protocol.TxType so the type table is single-sourced and never drifts; the
 // String() method (covering every type, including the XChain attestation types

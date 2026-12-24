@@ -8,6 +8,7 @@ import (
 	"github.com/LeJamon/go-xrpl/amendment"
 	"github.com/LeJamon/go-xrpl/internal/ledger/state"
 	"github.com/LeJamon/go-xrpl/internal/tx"
+	"github.com/LeJamon/go-xrpl/internal/tx/lending/lmath"
 	"github.com/LeJamon/go-xrpl/internal/tx/vault"
 	"github.com/LeJamon/go-xrpl/keylet"
 	"github.com/LeJamon/go-xrpl/ledger/entry"
@@ -187,6 +188,12 @@ func (d decodedLendingEntry) uint32(key string) (uint32, bool) {
 		case "VaultKind":
 			value, err := model.GetVaultKind()
 			if !model.HasVaultKind() || err != nil {
+				return 0, false
+			}
+			return uint32(value), true
+		case "LEVersion":
+			value, err := model.GetLEVersion()
+			if !model.HasLEVersion() || err != nil {
 				return 0, false
 			}
 			return uint32(value), true
@@ -433,6 +440,9 @@ func checkValidLoanForTx(txn Transaction, result Result, entries []InvariantEntr
 			if violation := checkLoanInterest(after, vaultFields, numberContext); violation != nil {
 				return violation
 			}
+			if beforePresent && clearsLateImpairment(before, after, vaultFields, view, rules) {
+				return lendingViolation("ValidLoan", "loan impairment cleared while the loan is late")
+			}
 			_ = broker
 		}
 
@@ -505,6 +515,19 @@ func loanVaultForSchedule(view ReadView, loan decodedLendingEntry) ([]byte, bool
 		return nil, false, nil
 	}
 	return vaultData, true, nil
+}
+
+// clearsLateImpairment reports whether a late loan of a fixed-precision vault lost its impairment.
+func clearsLateImpairment(before, after, vaultFields decodedLendingEntry, view ReadView, rules *amendment.Rules) bool {
+	if !rules.Enabled(amendment.FeatureFixLendingProtocolV1_2) ||
+		u32Field(vaultFields, "LEVersion") != uint32(vault.VaultVersionFixedPrecision) {
+		return false
+	}
+	if !loanFlag(before, entry.LsfLoanImpaired) || loanFlag(after, entry.LsfLoanImpaired) {
+		return false
+	}
+	return u32Field(after, "PaymentRemaining") != 0 &&
+		lmath.IsPaymentLate(parentCloseTimeOf(view), u32Field(after, "NextPaymentDueDate"), rules.Enabled(amendment.FeatureFixCleanup3_4_0))
 }
 
 func loanBrokerVault(view ReadView, loan decodedLendingEntry) (decodedLendingEntry, []byte, *InvariantViolation) {

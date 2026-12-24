@@ -255,11 +255,12 @@ func (l *LoanPay) Apply(ctx *tx.ApplyContext) ter.Result {
 		}
 	}
 
-	// Reverse any impairment before applying the payment.
+	// With the fix, a fixed-precision loan stays impaired until the payment shows whether it is still late.
 	wasImpaired := loan.Flags&LsfLoanImpaired != 0
-	var lossReversed lmath.N
-	if wasImpaired {
-		lossReversed = loanVaultExposureForRules(vinfo, loan, ctx.Rules())
+	impairedDuringPayment := wasImpaired && fixV12 && fixedPrecision
+	lossReleased := lmath.NumScaled(0, 0, lendingNumberScale(ctx.Rules()))
+	if wasImpaired && !impairedDuringPayment {
+		lossReleased = loanVaultExposureForRules(vinfo, loan, ctx.Rules())
 		if r := reverseImpairment(ctx, loan, vinfo, vaultScale); r != ter.TesSUCCESS {
 			return r
 		}
@@ -285,6 +286,17 @@ func (l *LoanPay) Apply(ctx *tx.ApplyContext) ter.Result {
 		return t
 	}
 	accountToLoan(loan, acc)
+	if impairedDuringPayment {
+		lossReleased = parts.PrincipalPaid
+		stillLate := loan.PaymentRemaining != 0 &&
+			lmath.IsPaymentLate(ctx.Config.ParentCloseTime, loan.NextPaymentDueDate, ctx.Rules().Enabled(amendment.FeatureFixCleanup3_4_0))
+		if !stillLate {
+			lossReleased = lossReleased.Add(loanVaultExposureForRules(vinfo, loan, ctx.Rules()))
+			if r := reverseImpairment(ctx, loan, vinfo, vaultScale); r != ter.TesSUCCESS {
+				return ter.TecINTERNAL
+			}
+		}
+	}
 	scheduledInterestDelta := lmath.NumScaled(0, 0, lendingNumberScale(ctx.Rules()))
 	if fixedPrecision {
 		scheduledInterestAfter := number(loan.TotalValueOutstanding).
@@ -329,16 +341,12 @@ func (l *LoanPay) Apply(ctx *tx.ApplyContext) ter.Result {
 	}
 
 	if fixedPrecision {
-		lossDelta := lmath.NumScaled(0, 0, lendingNumberScale(ctx.Rules()))
-		if wasImpaired {
-			lossDelta = lossReversed.Negate()
-		}
 		if r := vault.UpdateVaultFixedBalances(
 			ctx,
 			vaultKey,
 			toVaultRounded,
 			parts.PrincipalPaid.Negate(),
-			lossDelta,
+			lossReleased.Negate(),
 			scheduledInterestDelta,
 		); r != ter.TesSUCCESS {
 			return r
@@ -415,9 +423,7 @@ func creditLoanPayment(v *vault.VaultLending, paid, totalDelta lmath.N, rules *a
 	return ter.TesSUCCESS
 }
 
-// reverseImpairment clears an impaired loan's unrealized loss from the vault and
-// clears the flag, restoring the normal payment schedule (rippled unimpairLoan,
-// invoked at the top of LoanPay::doApply).
+// reverseImpairment clears a loan's impairment and takes its unrealized loss off the vault (rippled unimpairLoan).
 func reverseImpairment(ctx *tx.ApplyContext, loan *loanData, v *vault.VaultLending, vaultScale int) ter.Result {
 	asset := mathAsset(v.Asset)
 	loss := loanVaultExposureForRules(v, loan, ctx.Rules())

@@ -15914,6 +15914,16 @@
           "kind": "Go source reference; execution is tracked separately"
         },
         {
+          "path": "internal/tx/invariants/lending_late_impairment_test.go",
+          "tests": [
+            {
+              "name": "TestValidLoanLateLoanKeepsItsImpairment",
+              "line": 44
+            }
+          ],
+          "kind": "Go source reference; execution is tracked separately"
+        },
+        {
           "path": "internal/tx/invariants/lending_v11_test.go",
           "tests": [
             {
@@ -16124,6 +16134,16 @@
             {
               "name": "TestDescriptorDisallowedInBatch",
               "line": 102
+            }
+          ],
+          "kind": "Go source reference; execution is tracked separately"
+        },
+        {
+          "path": "internal/tx/invariants/lending_late_impairment_test.go",
+          "tests": [
+            {
+              "name": "TestValidLoanLateLoanKeepsItsImpairment",
+              "line": 43
             }
           ],
           "kind": "Go source reference; execution is tracked separately"

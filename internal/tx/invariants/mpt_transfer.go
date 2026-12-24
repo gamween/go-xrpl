@@ -57,11 +57,7 @@ func checkValidMPTTransfer(tx Transaction, result Result, entries []InvariantEnt
 		return nil
 	}
 	fix340Enabled := rules.Enabled(amendment.FeatureFixCleanup3_4_0)
-	parentCloseTime := uint32(0)
-	if provider, ok := view.(interface{ ParentCloseTime() uint32 }); ok {
-		parentCloseTime = provider.ParentCloseTime()
-	}
-	viewForMPT := mptInvariantView{ReadView: view, rules: rules, parentCloseTime: parentCloseTime}
+	viewForMPT := mptInvariantView{ReadView: view, rules: rules, parentCloseTime: parentCloseTimeOf(view)}
 	loanDefault := findLoanDefaultFreezeExemption(tx, view, rules)
 
 	changes := make(map[[24]byte]map[[20]byte]*mptInvariantTransferChange)
@@ -212,11 +208,7 @@ func mptTransferAuthorized(
 	if authorized, ok := deletedAuthorized[keylet.MPTokenByID(issuanceID, account).Key]; ok {
 		return !requireAuth || authorized
 	}
-	parentCloseTime := uint32(0)
-	if provider, ok := view.(interface{ ParentCloseTime() uint32 }); ok {
-		parentCloseTime = provider.ParentCloseTime()
-	}
-	return mptutil.RequireAuthWithTypeAt(view, issuanceID, account, mptutil.LegacyAuth, parentCloseTime).IsSuccess()
+	return mptutil.RequireAuthWithTypeAt(view, issuanceID, account, mptutil.LegacyAuth, parentCloseTimeOf(view)).IsSuccess()
 }
 
 func fix320Enabled(rules *amendment.Rules) bool {
