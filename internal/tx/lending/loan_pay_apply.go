@@ -298,6 +298,11 @@ func (l *LoanPay) Apply(ctx *tx.ApplyContext) ter.Result {
 	if r := updateLoan(ctx, loanKey, loan); r != ter.TesSUCCESS {
 		return r
 	}
+	if loan.PaymentRemaining == 0 {
+		if r := removeLoanReference(ctx, vinfo); r != ter.TesSUCCESS {
+			return r
+		}
+	}
 
 	// Vault + broker accounting.
 	accountingDeltas := loanPaymentDeltas(vinfo, parts)
