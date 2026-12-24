@@ -5,8 +5,11 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/LeJamon/go-xrpl/internal/ledger/state"
 	"github.com/LeJamon/go-xrpl/internal/tx/ter"
 )
+
+var withoutV12or320 = Rules{FixCleanup3_1_3: true, FixCleanup3_4_0: true}
 
 func (l loanTerms) payAtLeast(t *testing.T, loan *LoanAccount, amount N, paymentType LoanPaymentType, raised *int) LoanPaymentParts {
 	t.Helper()
@@ -18,8 +21,6 @@ func (l loanTerms) payAtLeast(t *testing.T, loan *LoanAccount, amount N, payment
 }
 
 func TestOverpaymentReamortizesValueAndFee(t *testing.T) {
-	withoutV12or320 := withoutV12
-	withoutV12or320.FixCleanup3_2_0 = false
 	for _, tc := range []struct {
 		name                    string
 		rules                   Rules
@@ -269,6 +270,147 @@ func TestLoanCarryingAUnitBeforeTheFix(t *testing.T) {
 			}
 			terms.pay(t, withV12, loan, loan.TotalValueOutstanding, PaymentRegular)
 			requirePaidOff(t, loan)
+		})
+	}
+}
+
+func TestManagementFeeStoredBeforeTheFixIsPaidOff(t *testing.T) {
+	for _, tc := range []struct {
+		payments  uint32
+		principal N
+		fee       N
+	}{
+		{1, num(61_500_000_000_667, -5), num(922_407_750_010_004, -6)},
+		{2, num(61_500_000_043_294, -5), num(873_859_974_299_379, -6)},
+		{3, num(61_500_000_012_124, -5), num(865_204_168_775_216, -6)},
+	} {
+		for _, extra := range []N{num(0, 0), num(10_000_000, 0)} {
+			if tc.payments == 1 && !extra.IsZero() {
+				continue
+			}
+			t.Run(fmt.Sprintf("%d payments, overpaying %s", tc.payments, extra), func(t *testing.T) {
+				terms := loanTerms{asset: iou, principal: tc.principal, interestRate: 100_000, interval: 15 * year / tc.payments, payments: tc.payments, feeRate: 9_999, scale: -6}
+				loan := terms.open(t, withoutV12)
+				eq(t, "ManagementFeeOutstanding", loan.ManagementFeeOutstanding, tc.fee)
+				terms.pay(t, withV12, loan, terms.instalment(loan).Add(extra), PaymentOverpayment)
+				for loan.PaymentRemaining > 0 {
+					terms.pay(t, withV12, loan, terms.instalment(loan), PaymentRegular)
+				}
+				requirePaidOff(t, loan)
+			})
+		}
+	}
+}
+
+func TestExtraInterestDoesNotRaiseTheInterestDue(t *testing.T) {
+	terms := loanTerms{asset: iou, principal: num(519_846_137_986, -2), interestRate: 6, interval: 60, payments: 30, scale: -2, overpaymentRate: 50_000}
+	for name, paymentType := range map[string]LoanPaymentType{"late": PaymentLate, "overpayment": PaymentOverpayment} {
+		t.Run(name, func(t *testing.T) {
+			loan := terms.open(t, withV12)
+			loan.LateInterestRate = 100_000
+			for range 2 {
+				terms.pay(t, withV12, loan, terms.instalment(loan), PaymentRegular)
+			}
+			interestDue := func() N { return loan.TotalValueOutstanding.Sub(loan.PrincipalOutstanding) }
+			before, now, amount := interestDue(), loan.StartDate, terms.instalment(loan).Add(num(10, 0))
+			if paymentType == PaymentLate {
+				now, amount = loan.NextPaymentDueDate+20, num(180_000_000, 0)
+			}
+			if _, result := LoanMakePayment(withV12, terms.asset, now, loan, 0, amount, paymentType); result != ter.TesSUCCESS {
+				t.Fatalf("payment: got %s, want tesSUCCESS", result)
+			}
+			if after := interestDue(); after.Cmp(before) > 0 {
+				t.Errorf("interest due: got %s, want at most %s", after, before)
+			}
+		})
+	}
+}
+
+func TestOverpaymentWithoutTheFixCanLeaveTheValueShort(t *testing.T) {
+	terms := loanTerms{asset: iou, principal: num(1_234_567_890_123, -2), interestRate: 7_500, interval: month, payments: 12, feeRate: 1_000, scale: -5}
+	loan := terms.open(t, withoutV12)
+	for payment := 1; payment <= 6; payment++ {
+		terms.pay(t, withoutV12, loan, terms.instalment(loan).Add(num(987_654_321, -2)), PaymentOverpayment)
+		scheduled := terms.paymentsLeftValue(loan)
+		if payment == 5 {
+			eq(t, "value", loan.TotalValueOutstanding, num(745_286_042_818_614, -5))
+			eq(t, "scheduled value", scheduled, num(745_286_042_818_615, -5))
+			continue
+		}
+		eq(t, "value", loan.TotalValueOutstanding, scheduled)
+	}
+}
+
+func TestLoanWithTheOldFactorIsPaidOff(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		terms loanTerms
+	}{
+		{"daily", loanTerms{asset: iou, principal: num(1_000_000, 0), interestRate: 1, interval: 86_400, payments: 3_650, feeRate: 1_000, scale: -9}},
+		{"16 digits, every minute", loanTerms{asset: iou, principal: num(519_846_137_986, -2), interestRate: 60, interval: 60, payments: 30, feeRate: 1_000, scale: -2}},
+	} {
+		for name, paymentType := range map[string]LoanPaymentType{
+			"regular": PaymentRegular, "late": PaymentLate, "overpayment": PaymentOverpayment, "full payment": PaymentFull,
+		} {
+			t.Run(tc.name+"/"+name, func(t *testing.T) {
+				terms := tc.terms
+				loan := terms.open(t, withoutV12)
+				loan.LateInterestRate = 50_000
+				if exact := terms.open(t, withV12).PeriodicPayment; exact.Equal(loan.PeriodicPayment) {
+					t.Fatal("the old factor gives the exact PeriodicPayment")
+				}
+				for range 2 {
+					terms.pay(t, withoutV12, loan, terms.instalment(loan), PaymentRegular)
+				}
+
+				now, amount, extra := loan.StartDate, terms.instalment(loan), num(0, 0)
+				switch paymentType {
+				case PaymentLate:
+					now, amount = loan.NextPaymentDueDate+1, amount.Mul(num(3, 0))
+				case PaymentOverpayment:
+					extra = roundToAsset(iou, terms.principal.Div(num(100, 0)), loan.LoanScale, state.RoundDownward)
+					amount = amount.Add(extra)
+				case PaymentFull:
+					amount = loan.TotalValueOutstanding.Mul(num(2, 0))
+				}
+				before := *loan
+				if _, result := LoanMakePayment(withV12, terms.asset, now, loan, terms.feeRate, amount, paymentType); result != ter.TesSUCCESS {
+					t.Fatalf("payment: got %s, want tesSUCCESS", result)
+				}
+				if paid := before.PrincipalOutstanding.Sub(loan.PrincipalOutstanding); paid.Cmp(extra) < 0 {
+					t.Errorf("principal paid: got %s, want at least %s", paid, extra)
+				}
+				for loan.PaymentRemaining > 0 {
+					terms.pay(t, withV12, loan, terms.instalment(loan), PaymentRegular)
+				}
+				requirePaidOff(t, loan)
+			})
+		}
+	}
+}
+
+func TestLargeOverpaymentIsApplied(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		rules   Rules
+		percent int64
+	}{
+		{"4% without fixCleanup3_2_0", withoutV12or320, 4},
+		{"60% with fixCleanup3_2_0", withoutV12, 60},
+		{"60% with fixLendingProtocolV1_2", withV12, 60},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			terms := loanTerms{asset: iou, principal: num(1_001, 0), interestRate: 45_500, interval: year, payments: 36, feeRate: 10_000, scale: -6}
+			loan := terms.open(t, tc.rules)
+			for range 2 {
+				terms.pay(t, tc.rules, loan, terms.instalment(loan), PaymentRegular)
+			}
+			before := *loan
+			extra := roundToAsset(iou, before.PrincipalOutstanding.Mul(num(tc.percent, -2)), loan.LoanScale, state.RoundDownward)
+			terms.pay(t, tc.rules, loan, terms.instalment(loan).Add(extra), PaymentOverpayment)
+			if loan.PrincipalOutstanding.Cmp(before.PrincipalOutstanding) >= 0 || loan.PeriodicPayment.Cmp(before.PeriodicPayment) >= 0 {
+				t.Errorf("overpayment of %s ignored", extra)
+			}
 		})
 	}
 }

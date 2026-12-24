@@ -2,6 +2,7 @@ package lmath
 
 import (
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"testing"
 
@@ -226,12 +227,22 @@ func TestInstalmentsFollowTheRoundedSchedule(t *testing.T) {
 		{"zero interest", loanTerms{asset: iou, principal: num(1_001, 0), interval: month, payments: 6}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			loan := tc.terms.open(t, withV12)
-			for loan.PaymentRemaining > 0 {
-				tc.terms.pay(t, withV12, loan, tc.terms.instalment(loan), PaymentRegular)
-				eq(t, fmt.Sprintf("value with %d left", loan.PaymentRemaining), loan.TotalValueOutstanding, tc.terms.paymentsLeftValue(loan))
+			for _, everyOtherLate := range []bool{false, true} {
+				loan := tc.terms.open(t, withV12)
+				loan.LateInterestRate = 50_000
+				eq(t, "value of the new loan", loan.TotalValueOutstanding, tc.terms.paymentsLeftValue(loan))
+				for loan.PaymentRemaining > 0 {
+					now, amount, paymentType := loan.NextPaymentDueDate, tc.terms.instalment(loan), PaymentRegular
+					if everyOtherLate && loan.PaymentRemaining%2 == 1 {
+						now, amount, paymentType = now+20, amount.Mul(num(2, 0)), PaymentLate
+					}
+					if _, result := LoanMakePayment(withV12, tc.terms.asset, now, loan, tc.terms.feeRate, amount, paymentType); result != ter.TesSUCCESS {
+						t.Fatalf("payment with %d left, late %t: got %s, want tesSUCCESS", loan.PaymentRemaining, everyOtherLate, result)
+					}
+					eq(t, fmt.Sprintf("value with %d left", loan.PaymentRemaining), loan.TotalValueOutstanding, tc.terms.paymentsLeftValue(loan))
+				}
+				requirePaidOff(t, loan)
 			}
-			requirePaidOff(t, loan)
 		})
 	}
 }
@@ -420,5 +431,33 @@ func TestZeroRateLoanIsWorthItsPrincipal(t *testing.T) {
 	}
 	if refused := len(loans)*8 - accepted; accepted <= refused {
 		t.Fatalf("accepted %d loans and refused %d", accepted, refused)
+	}
+}
+
+func TestScheduledValue(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		asset              Asset
+		periodic           N
+		payments           uint32
+		scale              int
+		want, wantZeroRate N
+	}{
+		{"no payments left", iou, num(1_234_567, -6), 0, 0, num(0, 0), num(0, 0)},
+		{"one unit", iou, num(1, -2), 1, -2, num(1, -2), num(1, -2)},
+		{"one payment", iou, num(1_234_567_891, -9), 1, -2, num(124, -2), num(123, -2)},
+		{"three payments", iou, num(1_234_567_891, -9), 3, -2, num(371, -2), num(370, -2)},
+		{"three MPT payments", mpt, num(101, -1), 3, 0, num(31, 0), num(30, 0)},
+		{"exact multiple", iou, num(25, -1), 2, 0, num(5, 0), num(5, 0)},
+		{"tie to an even unit below", mpt, num(25, -1), 1, 0, num(3, 0), num(2, 0)},
+		{"tie to an even unit above", mpt, num(25, -1), 3, 0, num(8, 0), num(8, 0)},
+		{"largest MPT amount", mpt, num(1_317_624_576_693_539_401, 0), 7, 0, num(math.MaxInt64, 0), num(math.MaxInt64, 0)},
+		{"sixteen digits", iou, num(9_999_999_999_999_990, -3), 1, -2, num(999_999_999_999_999, -2), num(999_999_999_999_999, -2)},
+		{"rounded up to a power of ten", iou, num(9_999_999_999_999_999, -3), 1, -2, num(1, 13), num(1, 13)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eq(t, "with interest", scheduledValue(tc.asset, tc.periodic, num(1, -3), tc.payments, tc.scale), tc.want)
+			eq(t, "without interest", scheduledValue(tc.asset, tc.periodic, num(0, 0), tc.payments, tc.scale), tc.wantZeroRate)
+		})
 	}
 }

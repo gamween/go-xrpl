@@ -121,6 +121,23 @@ func TestFullPayoffChargesPrincipalAndInterestRoundedUp(t *testing.T) {
 		eq(t, "fee", parts.FeePaid, num(0, 0))
 	})
 
+	t.Run("the same with and without a management fee", func(t *testing.T) {
+		terms := loanTerms{asset: mpt, principal: num(1_333, 0), interestRate: 150, interval: year, payments: 20}
+		for feeRate, feeLeft := range map[uint32]N{0: num(0, 0), 10_000: num(2, 0)} {
+			terms.feeRate = feeRate
+			loan := terms.open(t, withV12)
+			for range 7 {
+				terms.pay(t, withV12, loan, terms.instalment(loan), PaymentRegular)
+			}
+			requireOwed(t, loan, num(881, 0), num(871, 0), feeLeft)
+
+			parts := terms.pay(t, withV12, loan, num(881, 0), PaymentFull)
+			eq(t, "principal", parts.PrincipalPaid, num(871, 0))
+			eq(t, "interest", parts.InterestPaid, num(0, 0))
+			eq(t, "fee", parts.FeePaid, num(0, 0))
+		}
+	})
+
 	t.Run("without the management fee left owed", func(t *testing.T) {
 		terms := loanTerms{asset: iou, principal: num(6, 0), interestRate: 14_500, interval: year, payments: 16, feeRate: 10_000}
 		loan := terms.open(t, withV12)
@@ -171,4 +188,28 @@ func TestSmallestOverpayment(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestChargesRoundedUpCanLiftTheFeeByAFraction(t *testing.T) {
+	const lateBy = 2_592
+	terms := loanTerms{asset: iou, principal: num(1_945, 0), interestRate: 19_586, interval: month, payments: 7, feeRate: 8_628}
+	loan := terms.open(t, withV12)
+	interest, fee := num(0, 0), num(0, 0)
+	pay := func(now uint32, amount N, paymentType LoanPaymentType) {
+		t.Helper()
+		parts, result := LoanMakePayment(withV12, terms.asset, now, loan, terms.feeRate, amount, paymentType)
+		if result != ter.TesSUCCESS {
+			t.Fatalf("payment of %s: got %s, want tesSUCCESS", amount, result)
+		}
+		interest, fee = interest.Add(parts.InterestPaid), fee.Add(parts.FeePaid)
+	}
+	pay(loan.StartDate, terms.instalment(loan), PaymentRegular)
+	now := loan.NextPaymentDueDate + lateBy
+	pay(now, terms.instalment(loan), PaymentLate)
+	pay(now, terms.instalment(loan), PaymentRegular)
+	requireOwed(t, loan, num(1_185, 0), num(1_138, 0), num(4, 0))
+	pay(now, num(2_000, 0), PaymentFull)
+
+	eq(t, "fee", fee, num(7, 0))
+	eq(t, "interest and fee", interest.Add(fee), num(81, 0))
 }

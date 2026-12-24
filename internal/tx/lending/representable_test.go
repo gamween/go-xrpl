@@ -9,6 +9,7 @@ import (
 	"github.com/LeJamon/go-xrpl/internal/tx"
 	"github.com/LeJamon/go-xrpl/internal/tx/lending/lmath"
 	"github.com/LeJamon/go-xrpl/internal/tx/vault"
+	"github.com/LeJamon/go-xrpl/protocol"
 )
 
 func recoverPanic(run func()) (recovered any) {
@@ -50,6 +51,20 @@ func TestComputeIfRepresentable(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("payment factor", func(t *testing.T) {
+		loanAt := func(paymentInterval uint32) func() lmath.LoanProperties {
+			return func() lmath.LoanProperties {
+				return lmath.ComputeLoanProperties(mathRules(withFix), iou, number("1000"), protocol.TenthBipsPerUnity, paymentInterval, 74_000, 0, 0)
+			}
+		}
+		if _, ok := computeIfRepresentable(withFix, loanAt(protocol.SecondsInYear)); !ok {
+			t.Error("a payment factor in range was refused")
+		}
+		if _, ok := computeIfRepresentable(withFix, loanAt(2*protocol.SecondsInYear)); ok {
+			t.Error("a payment factor out of range was accepted")
+		}
+	})
 
 	t.Run("other panics pass through", func(t *testing.T) {
 		var empty []int
