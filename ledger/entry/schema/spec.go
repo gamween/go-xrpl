@@ -505,6 +505,7 @@ var Specs = []Entry{
 			{Name: "AuditorKeyEpoch", Style: StyleOptional},
 			{Name: "InitialIssuerEncryptionKey", Style: StyleOptional},
 			{Name: "ConfidentialOutstandingAmount", Style: StyleDefault},
+			{Name: "ReferenceCount", Style: StyleDefault},
 			{Name: "Flags", Style: StyleRequired},
 		},
 	},

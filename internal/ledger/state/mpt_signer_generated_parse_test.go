@@ -35,6 +35,7 @@ func TestParseMPTokenIssuanceGeneratedDecoder(t *testing.T) {
 		IssuerEncryptionKey:           []byte{0x02, 0x03},
 		AuditorEncryptionKey:          []byte{0x04, 0x05},
 		ConfidentialOutstandingAmount: 77,
+		ReferenceCount:                0x1f,
 		PreviousTxnID:                 previousTxnID,
 		PreviousTxnLgrSeq:             23,
 	}
@@ -50,7 +51,7 @@ func TestParseMPTokenIssuanceGeneratedDecoder(t *testing.T) {
 	if got.Issuer != want.Issuer || got.Sequence != want.Sequence || got.OwnerNode != want.OwnerNode ||
 		got.OutstandingAmount != want.OutstandingAmount || got.TransferFee != want.TransferFee ||
 		got.AssetScale != want.AssetScale || got.Flags != want.Flags || got.ImmutableFlags != want.ImmutableFlags || got.Sponsor != want.Sponsor ||
-		got.ConfidentialOutstandingAmount != want.ConfidentialOutstandingAmount ||
+		got.ConfidentialOutstandingAmount != want.ConfidentialOutstandingAmount || got.ReferenceCount != want.ReferenceCount ||
 		got.PreviousTxnID != want.PreviousTxnID || got.PreviousTxnLgrSeq != want.PreviousTxnLgrSeq {
 		t.Fatalf("fixed fields differ:\n got  %+v\n want %+v", got, want)
 	}
@@ -125,7 +126,7 @@ func TestMPTokenConfidentialDefaultsAreOmitted(t *testing.T) {
 			data: func() ([]byte, error) {
 				return SerializeMPTokenIssuance(&MPTokenIssuanceData{Issuer: [20]byte{1}, Sequence: 1})
 			},
-			fields: []string{"ConfidentialOutstandingAmount"},
+			fields: []string{"ConfidentialOutstandingAmount", "ReferenceCount"},
 		},
 		{
 			name: "holder",

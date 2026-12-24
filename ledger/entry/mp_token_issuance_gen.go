@@ -44,6 +44,7 @@ type MPTokenIssuance struct {
 	AuditorKeyEpoch               uint32
 	InitialIssuerEncryptionKey    string // Blob (uppercase hex)
 	ConfidentialOutstandingAmount string // UInt64 (decimal string, sMD_BaseTen)
+	ReferenceCount                string // UInt64 (lowercase hex, no leading zeros)
 	Flags                         uint32
 	LedgerIndex                   string // Hash256 (uppercase hex)
 	Sponsor                       string // AccountID (base58)
@@ -75,6 +76,7 @@ const (
 	mptokenissuanceBitAuditorKeyEpoch
 	mptokenissuanceBitInitialIssuerEncryptionKey
 	mptokenissuanceBitConfidentialOutstandingAmount
+	mptokenissuanceBitReferenceCount
 	mptokenissuanceBitFlags
 	mptokenissuanceBitLedgerIndex
 	mptokenissuanceBitSponsor
@@ -234,6 +236,17 @@ func (m *MPTokenIssuance) SetConfidentialOutstandingAmount(value string) {
 		return
 	}
 	m.present |= mptokenissuanceBitConfidentialOutstandingAmount
+}
+
+// SetReferenceCount assigns ReferenceCount and updates its serialized presence.
+func (m *MPTokenIssuance) SetReferenceCount(value string) {
+	m.ReferenceCount = value
+	m.dirty = true
+	if value == "" || (isZeroHexString(value)) {
+		m.present &^= mptokenissuanceBitReferenceCount
+		return
+	}
+	m.present |= mptokenissuanceBitReferenceCount
 }
 
 // SetFlags assigns Flags and updates its serialized presence.
@@ -772,6 +785,34 @@ func (m *MPTokenIssuance) SetConfidentialOutstandingAmountValue(value uint64) {
 	m.SetConfidentialOutstandingAmount(uint64ValueToString(value, true))
 }
 
+// HasReferenceCount reports whether ReferenceCount is present.
+func (m *MPTokenIssuance) HasReferenceCount() bool {
+	return m != nil && m.present&mptokenissuanceBitReferenceCount != 0
+}
+
+// ClearReferenceCount removes ReferenceCount from the serialized entry.
+func (m *MPTokenIssuance) ClearReferenceCount() {
+	if m == nil {
+		return
+	}
+	m.ReferenceCount = ""
+	m.present &^= mptokenissuanceBitReferenceCount
+	m.dirty = true
+}
+
+// GetReferenceCount returns the typed UInt64 value.
+func (m *MPTokenIssuance) GetReferenceCount() (uint64, error) {
+	if m == nil {
+		return 0, nil
+	}
+	return uint64ValueFromString(m.ReferenceCount, "MPTokenIssuance.ReferenceCount", false)
+}
+
+// SetReferenceCountValue assigns a typed UInt64 value.
+func (m *MPTokenIssuance) SetReferenceCountValue(value uint64) {
+	m.SetReferenceCount(uint64ValueToString(value, false))
+}
+
 // HasFlags reports whether Flags is present.
 func (m *MPTokenIssuance) HasFlags() bool {
 	return m != nil && m.present&mptokenissuanceBitFlags != 0
@@ -907,6 +948,9 @@ func (m *MPTokenIssuance) validateDecoded() error {
 	if m.present&mptokenissuanceBitConfidentialOutstandingAmount != 0 && isZeroHexString(m.ConfidentialOutstandingAmount) {
 		return errors.New("ledgerfields: MPTokenIssuance: default field ConfidentialOutstandingAmount is explicitly set")
 	}
+	if m.present&mptokenissuanceBitReferenceCount != 0 && isZeroHexString(m.ReferenceCount) {
+		return errors.New("ledgerfields: MPTokenIssuance: default field ReferenceCount is explicitly set")
+	}
 	if m.present&mptokenissuanceBitFlags == 0 {
 		return errors.New("ledgerfields: MPTokenIssuance: required field Flags is missing")
 	}
@@ -993,6 +1037,13 @@ func (m *MPTokenIssuance) decode(data []byte, legacy bool) error {
 				}
 				m.OwnerNode = val
 				m.present |= mptokenissuanceBitOwnerNode
+			case 19:
+				val, err := sr.readUint64Hex()
+				if err != nil {
+					return err
+				}
+				m.ReferenceCount = val
+				m.present |= mptokenissuanceBitReferenceCount
 			case 24:
 				val, err := sr.readUint64Decimal()
 				if err != nil {
@@ -1159,6 +1210,13 @@ func (m *MPTokenIssuance) AppendMetaFields(dst []byte, section MetaSection, cur 
 			return nil, err
 		}
 	}
+	if m.present&mptokenissuanceBitReferenceCount != 0 && section&0x0F != 0 &&
+		(section != MetaNewFields || !(isZeroHexString(m.ReferenceCount))) &&
+		(section != MetaPreviousFields || other.present&mptokenissuanceBitReferenceCount == 0 || m.ReferenceCount != other.ReferenceCount) {
+		if dst, err = appendUInt64Hex(append(dst, 0x30, 0x13), m.ReferenceCount); err != nil {
+			return nil, err
+		}
+	}
 	if m.present&mptokenissuanceBitMaximumAmount != 0 && section&0x0F != 0 &&
 		(section != MetaNewFields || !(isZeroHexString(m.MaximumAmount))) &&
 		(section != MetaPreviousFields || other.present&mptokenissuanceBitMaximumAmount == 0 || m.MaximumAmount != other.MaximumAmount) {
@@ -1266,7 +1324,7 @@ func (m *MPTokenIssuance) AppendMetaFields(dst []byte, section MetaSection, cur 
 }
 
 func (m *MPTokenIssuance) changeOrigPresent() uint64 {
-	return m.present & (mptokenissuanceBitIssuer | mptokenissuanceBitSequence | mptokenissuanceBitTransferFee | mptokenissuanceBitOwnerNode | mptokenissuanceBitAssetScale | mptokenissuanceBitMaximumAmount | mptokenissuanceBitOutstandingAmount | mptokenissuanceBitLockedAmount | mptokenissuanceBitMPTokenMetadata | mptokenissuanceBitDomainID | mptokenissuanceBitImmutableFlags | mptokenissuanceBitReferenceHolding | mptokenissuanceBitIssuerEncryptionKey | mptokenissuanceBitAuditorEncryptionKey | mptokenissuanceBitIssuerKeyEpoch | mptokenissuanceBitAuditorKeyEpoch | mptokenissuanceBitInitialIssuerEncryptionKey | mptokenissuanceBitConfidentialOutstandingAmount | mptokenissuanceBitFlags | mptokenissuanceBitLedgerIndex | mptokenissuanceBitSponsor)
+	return m.present & (mptokenissuanceBitIssuer | mptokenissuanceBitSequence | mptokenissuanceBitTransferFee | mptokenissuanceBitOwnerNode | mptokenissuanceBitAssetScale | mptokenissuanceBitMaximumAmount | mptokenissuanceBitOutstandingAmount | mptokenissuanceBitLockedAmount | mptokenissuanceBitMPTokenMetadata | mptokenissuanceBitDomainID | mptokenissuanceBitImmutableFlags | mptokenissuanceBitReferenceHolding | mptokenissuanceBitIssuerEncryptionKey | mptokenissuanceBitAuditorEncryptionKey | mptokenissuanceBitIssuerKeyEpoch | mptokenissuanceBitAuditorKeyEpoch | mptokenissuanceBitInitialIssuerEncryptionKey | mptokenissuanceBitConfidentialOutstandingAmount | mptokenissuanceBitReferenceCount | mptokenissuanceBitFlags | mptokenissuanceBitLedgerIndex | mptokenissuanceBitSponsor)
 }
 
 // PreviousTxn returns the threading values from the receiver. Empty id /
@@ -1350,6 +1408,9 @@ func (m *MPTokenIssuance) ToMap() map[string]any {
 	}
 	if m.present&mptokenissuanceBitConfidentialOutstandingAmount != 0 {
 		out["ConfidentialOutstandingAmount"] = m.ConfidentialOutstandingAmount
+	}
+	if m.present&mptokenissuanceBitReferenceCount != 0 {
+		out["ReferenceCount"] = m.ReferenceCount
 	}
 	if m.present&mptokenissuanceBitFlags != 0 {
 		out["Flags"] = m.Flags
@@ -1453,6 +1514,11 @@ func (m *MPTokenIssuance) appendBinary(dst []byte) ([]byte, error) {
 			return nil, err
 		}
 	}
+	if m.present&mptokenissuanceBitReferenceCount != 0 {
+		if dst, err = appendUInt64Hex(append(dst, 0x30, 0x13), m.ReferenceCount); err != nil {
+			return nil, err
+		}
+	}
 	if m.present&mptokenissuanceBitMaximumAmount != 0 {
 		dst = binary.BigEndian.AppendUint64(append(dst, 0x30, 0x18), decimalValues[0])
 	}
@@ -1550,6 +1616,9 @@ func (m *MPTokenIssuance) encodedSizeHint() int {
 	if m.present&mptokenissuanceBitOwnerNode != 0 {
 		size += 9
 	}
+	if m.present&mptokenissuanceBitReferenceCount != 0 {
+		size += 10
+	}
 	if m.present&mptokenissuanceBitMaximumAmount != 0 {
 		size += 10
 	}
@@ -1600,6 +1669,9 @@ func (m *MPTokenIssuance) encodedSizeHint() int {
 // entries are encoded through it.
 func (m *MPTokenIssuance) hasXAddress() bool {
 	if m.present&mptokenissuanceBitOwnerNode != 0 && isXAddress(m.OwnerNode) {
+		return true
+	}
+	if m.present&mptokenissuanceBitReferenceCount != 0 && isXAddress(m.ReferenceCount) {
 		return true
 	}
 	if m.present&mptokenissuanceBitMaximumAmount != 0 && isXAddress(m.MaximumAmount) {

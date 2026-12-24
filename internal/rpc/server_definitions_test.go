@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"sort"
 	"strings"
 	"testing"
@@ -26,6 +27,20 @@ var (
 	//go:embed testdata/server_definitions_final_hashes.json
 	serverDefinitionsFinalHashFixture []byte
 )
+
+// unreleasedDefinitionsHash covers the pinned document plus MPTokenIssuance.ReferenceCount,
+// which rippled adds after the pinned release.
+const unreleasedDefinitionsHash = "9D08F8F869AE23A2F37ED60D765474611405B8F5249C3F83D13AE0381CF67D16"
+
+func pinnedLedgerFormats(t *testing.T, formats any) map[string]any {
+	t.Helper()
+	pinned := maps.Clone(formats.(map[string]any))
+	fields := pinned["MPTokenIssuance"].([]any)
+	last := len(fields) - 1
+	require.Equal(t, map[string]any{"name": "ReferenceCount", "optionality": 2}, fields[last])
+	pinned["MPTokenIssuance"] = fields[:last]
+	return pinned
+}
 
 type serverDefinitionsSectionFixture struct {
 	SHA512Half string `json:"sha512_half"`
@@ -313,7 +328,7 @@ func TestServerDefinitionsHash(t *testing.T) {
 	hash, ok := resp["hash"].(string)
 	require.True(t, ok, "response should contain a string hash")
 	require.Len(t, hash, 64, "hash should be a 256-bit hex string")
-	assert.Equal(t, rippled.Pin.DefinitionsHash, hash)
+	assert.Equal(t, unreleasedDefinitionsHash, hash)
 
 	t.Run("matching hash short-circuits", func(t *testing.T) {
 		params, err := json.Marshal(map[string]any{"hash": hash})
@@ -396,6 +411,7 @@ func TestServerDefinitionsMatchesSourceFixture(t *testing.T) {
 			document[name] = value
 		}
 	}
+	document["LEDGER_ENTRY_FORMATS"] = pinnedLedgerFormats(t, document["LEDGER_ENTRY_FORMATS"])
 
 	encoded, err := json.Marshal(document)
 	require.NoError(t, err)

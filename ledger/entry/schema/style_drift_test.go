@@ -36,6 +36,11 @@ func TestOptionalCommonFieldsAppliedToEveryEntry(t *testing.T) {
 func TestSerializationStylesMatchRippledTag(t *testing.T) {
 	macro := readRippledFile(t, "include/xrpl/protocol/detail/ledger_entries.macro")
 	tagged := parseTaggedStyles(t, macro)
+	for name, fields := range unreleasedFields {
+		for _, field := range fields {
+			tagged[name][field.Name] = field.Style
+		}
+	}
 	if len(tagged) != len(Specs) {
 		t.Fatalf("pinned rippled has %d ledger templates, schema has %d", len(tagged), len(Specs))
 	}
