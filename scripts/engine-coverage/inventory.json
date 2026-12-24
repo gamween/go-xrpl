@@ -4426,6 +4426,20 @@
           "kind": "Go source reference; execution is tracked separately"
         },
         {
+          "path": "internal/tx/invariants/mpt_reference_count_test.go",
+          "tests": [
+            {
+              "name": "TestCheckInvariantsCoversMPTIssuanceReferenceCount",
+              "line": 192
+            },
+            {
+              "name": "TestMPTIssuanceReferenceCount",
+              "line": 117
+            }
+          ],
+          "kind": "Go source reference; execution is tracked separately"
+        },
+        {
           "path": "internal/tx/sign/base_fee_error_test.go",
           "tests": [
             {
@@ -11233,6 +11247,16 @@
           "kind": "Go source reference; execution is tracked separately"
         },
         {
+          "path": "internal/tx/invariants/mpt_reference_count_test.go",
+          "tests": [
+            {
+              "name": "TestMPTIssuanceReferenceCount",
+              "line": 143
+            }
+          ],
+          "kind": "Go source reference; execution is tracked separately"
+        },
+        {
           "path": "internal/tx/invariants/privileges_test.go",
           "tests": [
             {
@@ -11317,14 +11341,14 @@
         "Preclaim": [
           {
             "path": "internal/tx/mpt/mptoken_issuance_destroy.go",
-            "line": 83,
+            "line": 84,
             "symbol": "MPTokenIssuanceDestroy.Preclaim"
           }
         ],
         "Apply": [
           {
             "path": "internal/tx/mpt/mptoken_issuance_destroy.go",
-            "line": 116,
+            "line": 120,
             "symbol": "MPTokenIssuanceDestroy.Apply"
           }
         ]
@@ -11376,6 +11400,16 @@
             {
               "name": "TestValidMPTIssuance_CreateAndDestroy",
               "line": 512
+            }
+          ],
+          "kind": "Go source reference; execution is tracked separately"
+        },
+        {
+          "path": "internal/tx/invariants/mpt_reference_count_test.go",
+          "tests": [
+            {
+              "name": "TestMPTIssuanceReferenceCount",
+              "line": 118
             }
           ],
           "kind": "Go source reference; execution is tracked separately"
@@ -15516,6 +15550,16 @@
           "kind": "Go source reference; execution is tracked separately"
         },
         {
+          "path": "internal/tx/invariants/mpt_reference_count_test.go",
+          "tests": [
+            {
+              "name": "TestMPTIssuanceReferenceCount",
+              "line": 113
+            }
+          ],
+          "kind": "Go source reference; execution is tracked separately"
+        },
+        {
           "path": "internal/tx/invariants/privileges_test.go",
           "tests": [
             {
@@ -15686,6 +15730,16 @@
             {
               "name": "TestValidLoan_V11DeletionRequiresLoanDelete",
               "line": 165
+            }
+          ],
+          "kind": "Go source reference; execution is tracked separately"
+        },
+        {
+          "path": "internal/tx/invariants/mpt_reference_count_test.go",
+          "tests": [
+            {
+              "name": "TestMPTIssuanceReferenceCount",
+              "line": 116
             }
           ],
           "kind": "Go source reference; execution is tracked separately"
@@ -15863,6 +15917,16 @@
             {
               "name": "TestLoanDefaultMPTLockExemptionScope",
               "line": 236
+            }
+          ],
+          "kind": "Go source reference; execution is tracked separately"
+        },
+        {
+          "path": "internal/tx/invariants/mpt_reference_count_test.go",
+          "tests": [
+            {
+              "name": "TestMPTIssuanceReferenceCount",
+              "line": 115
             }
           ],
           "kind": "Go source reference; execution is tracked separately"
@@ -16074,6 +16138,16 @@
             {
               "name": "TestValidMPTIssuance_AuthorizationCaps",
               "line": 55
+            }
+          ],
+          "kind": "Go source reference; execution is tracked separately"
+        },
+        {
+          "path": "internal/tx/invariants/mpt_reference_count_test.go",
+          "tests": [
+            {
+              "name": "TestMPTIssuanceReferenceCount",
+              "line": 114
             }
           ],
           "kind": "Go source reference; execution is tracked separately"

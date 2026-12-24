@@ -31,6 +31,7 @@ type MPTokenIssuanceData struct {
 	AuditorKeyEpoch               *uint32
 	AuditorEncryptionKey          []byte
 	ConfidentialOutstandingAmount uint64
+	ReferenceCount                uint64 // soeDEFAULT: loans that still need the issuance, 0 when absent
 
 	// Threading fields. MPTokenIssuance is a threaded type, so these must
 	// survive a parse→serialize round-trip.
@@ -194,6 +195,12 @@ func MPTokenIssuanceFromEntry(decoded *ledgerfields.MPTokenIssuance) (*MPTokenIs
 			return nil, fmt.Errorf("failed to decode MPTokenIssuance.ConfidentialOutstandingAmount: %w", err)
 		}
 	}
+	if decoded.HasReferenceCount() {
+		issuance.ReferenceCount, err = decoded.GetReferenceCount()
+		if err != nil {
+			return nil, fmt.Errorf("failed to decode MPTokenIssuance.ReferenceCount: %w", err)
+		}
+	}
 	if decoded.HasSponsor() {
 		issuance.Sponsor = decoded.Sponsor
 	}
@@ -296,6 +303,7 @@ func SerializeMPTokenIssuance(issuance *MPTokenIssuanceData) ([]byte, error) {
 		return nil, err
 	}
 	entry.SetConfidentialOutstandingAmountValue(issuance.ConfidentialOutstandingAmount)
+	entry.SetReferenceCountValue(issuance.ReferenceCount)
 	if issuance.Sponsor != "" || (entry.HasSponsor() && issuance.Sponsor == entry.Sponsor) {
 		entry.SetSponsor(issuance.Sponsor)
 	} else {

@@ -374,6 +374,7 @@ var coverageFixtures = map[string]map[string]any{
 		"AuditorKeyEpoch":               uint32(2),
 		"InitialIssuerEncryptionKey":    fxBlob,
 		"ConfidentialOutstandingAmount": "1",
+		"ReferenceCount":                "a",
 		"Flags":                         uint32(0),
 		"PreviousTxnID":                 fxHash256,
 		"PreviousTxnLgrSeq":             uint32(9),

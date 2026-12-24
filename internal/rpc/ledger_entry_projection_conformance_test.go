@@ -44,11 +44,11 @@ func TestLedgerEntryProjectionUsesResolvedLedgerState(t *testing.T) {
 
 func TestLedgerEntryProjectionAddsMPTokenIssuanceFields(t *testing.T) {
 	for name, data := range map[string][]byte{
-		"json": []byte(`{"LedgerEntryType":"MPTokenIssuance","Sequence":16909060,"Issuer":"rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"}`),
+		"json": []byte(`{"LedgerEntryType":"MPTokenIssuance","Sequence":16909060,"Issuer":"rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh","ReferenceCount":"1f"}`),
 		"binary": encodeSyntheticRPCObject(t, map[string]any{
 			"LedgerEntryType": "MPTokenIssuance", "Flags": uint32(0),
 			"Sequence": uint32(16909060), "Issuer": "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh",
-			"OwnerNode": "0", "OutstandingAmount": "0",
+			"OwnerNode": "0", "OutstandingAmount": "0", "ReferenceCount": "1f",
 			"PreviousTxnID": strings.Repeat("0", 64), "PreviousTxnLgrSeq": uint32(0),
 		}),
 	} {
@@ -65,6 +65,7 @@ func TestLedgerEntryProjectionAddsMPTokenIssuanceFields(t *testing.T) {
 			require.True(t, ok)
 			assert.Equal(t, index, node["index"])
 			assert.Equal(t, "01020304B5F762798A53D543A014CAF8B297CFF8F2F937E8", node["mpt_issuance_id"])
+			assert.Equal(t, "1f", node["ReferenceCount"])
 		})
 	}
 }

@@ -398,6 +398,9 @@ func (l *LoanSet) Apply(ctx *tx.ApplyContext) ter.Result {
 	}
 	associateLoanAsset(loan, asset, ctx.Rules())
 
+	if r := addLoanReference(ctx, vinfo); r != ter.TesSUCCESS {
+		return r
+	}
 	if vinfo.FixedPrecision() {
 		if r := vault.UpdateVaultFixedBalances(ctx, vaultKey, principal.Negate(), newDebtDelta, lmath.NumScaled(0, 0, lendingNumberScale(ctx.Rules())), loanState.InterestDue); r != ter.TesSUCCESS {
 			return r

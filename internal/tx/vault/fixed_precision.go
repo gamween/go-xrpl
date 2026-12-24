@@ -28,6 +28,12 @@ func DefaultVaultVersion(rules *amendment.Rules) uint8 {
 	return VaultVersionCashBasis
 }
 
+// CountsLoans reports whether the asset issuance counts the open loans of a
+// vault with this version in its ReferenceCount.
+func CountsLoans(rules *amendment.Rules, version uint8, asset tx.Asset) bool {
+	return rules.Enabled(amendment.FeatureFixLendingProtocolV1_2) && version == VaultVersionFixedPrecision && asset.IsMPT()
+}
+
 // AssetsTotalNumber returns the total used by lending calculations. Fixed
 // precision vaults derive it from available cash and deployed principal;
 // older versions retain the stored total.

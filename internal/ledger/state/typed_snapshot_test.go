@@ -304,6 +304,7 @@ func TestMPTokenIssuanceClearsOptionalSnapshotValues(t *testing.T) {
 		IssuerEncryptionKey:           []byte{7},
 		AuditorEncryptionKey:          []byte{8},
 		ConfidentialOutstandingAmount: 9,
+		ReferenceCount:                12,
 		PreviousTxnID:                 [32]byte{10},
 		PreviousTxnLgrSeq:             11,
 	}
@@ -327,6 +328,7 @@ func TestMPTokenIssuanceClearsOptionalSnapshotValues(t *testing.T) {
 	got.AssetScale = 0
 	got.ImmutableFlags = 0
 	got.ConfidentialOutstandingAmount = 0
+	got.ReferenceCount = 0
 	got.PreviousTxnID = [32]byte{}
 	got.PreviousTxnLgrSeq = 0
 	encoded, err := SerializeMPTokenIssuance(got)
@@ -339,7 +341,7 @@ func TestMPTokenIssuanceClearsOptionalSnapshotValues(t *testing.T) {
 			t.Errorf("cleared %s remained present", name)
 		}
 	}
-	for _, name := range []string{"TransferFee", "AssetScale", "ImmutableFlags", "ConfidentialOutstandingAmount"} {
+	for _, name := range []string{"TransferFee", "AssetScale", "ImmutableFlags", "ConfidentialOutstandingAmount", "ReferenceCount"} {
 		if _, ok := fields[name]; ok {
 			t.Errorf("changed-to-default %s remained present", name)
 		}

@@ -13,12 +13,25 @@ import (
 	"github.com/LeJamon/go-xrpl/protocol"
 )
 
+// unreleasedFields are the template fields that rippled adds after the pinned release.
+var unreleasedFields = map[string][]Field{
+	"MPTokenIssuance": {{Name: "ReferenceCount", Style: StyleDefault}},
+}
+
 func TestSpecCoversRippledMacro(t *testing.T) {
 	macroPath := rippled.File(t, "include/xrpl/protocol/detail/ledger_entries.macro")
 
 	rippled, err := parseRippledMacro(macroPath)
 	if err != nil {
 		t.Fatalf("parse %s: %v", macroPath, err)
+	}
+
+	for name, fields := range unreleasedFields {
+		entry := rippled[name]
+		for _, field := range fields {
+			entry.Fields = append(entry.Fields, field.Name)
+		}
+		rippled[name] = entry
 	}
 
 	if len(rippled) != len(Specs) {

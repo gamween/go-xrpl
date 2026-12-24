@@ -253,6 +253,9 @@ func (l *LoanManage) Apply(ctx *tx.ApplyContext) ter.Result {
 	switch {
 	case flags&TfLoanDefault != 0:
 		result = l.defaultLoan(ctx, loanKey, loan, brokerKey, b, vaultKey, vinfo)
+		if result == ter.TesSUCCESS {
+			result = removeLoanReference(ctx, vinfo)
+		}
 	case flags&TfLoanImpair != 0:
 		result = l.impairLoan(ctx, loanKey, loan, vaultKey, vinfo)
 	case flags&TfLoanUnimpair != 0:

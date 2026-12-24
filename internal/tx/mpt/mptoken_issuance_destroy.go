@@ -75,7 +75,8 @@ func (m *MPTokenIssuanceDestroy) RequiredAmendments() [][32]byte {
 
 // Preclaim runs MPTokenIssuanceDestroy's ledger-aware checks: the issuance must
 // exist (tecOBJECT_NOT_FOUND), the caller must be its issuer (tecNO_PERMISSION),
-// and it must carry no outstanding or locked balances (tecHAS_OBLIGATIONS).
+// and it must carry no outstanding or locked balances and no open loans
+// (tecHAS_OBLIGATIONS).
 // Extracting these from Apply makes them visible to the preclaim-only paths (TxQ
 // admission, simulate), matching rippled where they live in
 // MPTokenIssuanceDestroy::preclaim.
@@ -107,6 +108,9 @@ func (m *MPTokenIssuanceDestroy) Preclaim(view tx.ReadOnlyLedgerView, config tx.
 		return ter.TecHAS_OBLIGATIONS
 	}
 	if issuance.LockedAmount != nil && *issuance.LockedAmount != 0 {
+		return ter.TecHAS_OBLIGATIONS
+	}
+	if config.RequireRules().Enabled(amendment.FeatureFixLendingProtocolV1_2) && issuance.ReferenceCount != 0 {
 		return ter.TecHAS_OBLIGATIONS
 	}
 	return ter.TesSUCCESS
