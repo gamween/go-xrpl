@@ -20,6 +20,15 @@ func mathAsset(asset tx.Asset) lmath.Asset {
 	return lmath.Asset{Integral: assetIntegral(asset), Native: asset.IsNative()}
 }
 
+// mathRules projects the ledger rules onto the switches the lending math needs.
+func mathRules(rules *amendment.Rules) lmath.Rules {
+	return lmath.Rules{
+		FixCleanup3_1_3: rules.Enabled(amendment.FeatureFixCleanup3_1_3),
+		FixCleanup3_2_0: rules.FixCleanup3_2_0Enabled(),
+		FixCleanup3_4_0: rules.Enabled(amendment.FeatureFixCleanup3_4_0),
+	}
+}
+
 func amountToLendNumForRules(a tx.Amount, rules *amendment.Rules) lmath.N {
 	scale := lendingNumberScale(rules)
 	if a.IsNative() {

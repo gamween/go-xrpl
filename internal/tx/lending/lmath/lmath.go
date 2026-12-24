@@ -24,6 +24,13 @@ type Asset struct {
 	Native   bool // XRP has its own maximum
 }
 
+// Rules are the amendments that change the lending math.
+type Rules struct {
+	FixCleanup3_1_3 bool
+	FixCleanup3_2_0 bool
+	FixCleanup3_4_0 bool
+}
+
 // N is a large-scale XRPLNumber, the type every lending computation runs on.
 type N = state.XRPLNumber
 
@@ -184,14 +191,14 @@ func computePowerMinusOneHybrid(periodicRate N, paymentsRemaining uint32) N {
 // computePaymentFactor converts principal to a periodic payment amount (rippled
 // computePaymentFactor, eq. 6). Post-fixCleanup3_2_0 the (1+r)^n - 1 denominator
 // uses the hybrid evaluator, avoiding cancellation at near-zero rates.
-func computePaymentFactor(fix320 bool, periodicRate N, paymentsRemaining uint32) N {
+func computePaymentFactor(rules Rules, periodicRate N, paymentsRemaining uint32) N {
 	if paymentsRemaining == 0 {
 		return zeroLike(periodicRate)
 	}
 	if periodicRate.IsZero() {
 		return oneLike(periodicRate).Div(numULike(periodicRate, paymentsRemaining))
 	}
-	if fix320 {
+	if rules.FixCleanup3_2_0 {
 		raisedMinusOne := computePowerMinusOneHybrid(periodicRate, paymentsRemaining)
 		return periodicRate.Mul(oneLike(periodicRate).Add(raisedMinusOne)).Div(raisedMinusOne)
 	}
@@ -201,26 +208,26 @@ func computePaymentFactor(fix320 bool, periodicRate N, paymentsRemaining uint32)
 
 // loanPeriodicPayment returns the standard amortized periodic payment (rippled
 // loanPeriodicPayment, eq. 7).
-func loanPeriodicPayment(fix320 bool, principalOutstanding N, periodicRate N, paymentsRemaining uint32) N {
+func loanPeriodicPayment(rules Rules, principalOutstanding N, periodicRate N, paymentsRemaining uint32) N {
 	if principalOutstanding.IsZero() || paymentsRemaining == 0 {
 		return zeroLike(principalOutstanding)
 	}
 	if periodicRate.IsZero() {
 		return principalOutstanding.Div(numULike(principalOutstanding, paymentsRemaining))
 	}
-	return principalOutstanding.Mul(computePaymentFactor(fix320, periodicRate, paymentsRemaining))
+	return principalOutstanding.Mul(computePaymentFactor(rules, periodicRate, paymentsRemaining))
 }
 
 // loanPrincipalFromPeriodicPayment reverse-computes principal from a periodic
 // payment (rippled loanPrincipalFromPeriodicPayment, eq. 10).
-func loanPrincipalFromPeriodicPayment(fix320 bool, periodicPayment N, periodicRate N, paymentsRemaining uint32) N {
+func loanPrincipalFromPeriodicPayment(rules Rules, periodicPayment N, periodicRate N, paymentsRemaining uint32) N {
 	if paymentsRemaining == 0 {
 		return zeroLike(periodicPayment)
 	}
 	if periodicRate.IsZero() {
 		return periodicPayment.Mul(numULike(periodicPayment, paymentsRemaining))
 	}
-	return periodicPayment.Div(computePaymentFactor(fix320, periodicRate, paymentsRemaining))
+	return periodicPayment.Div(computePaymentFactor(rules, periodicRate, paymentsRemaining))
 }
 
 // computeManagementFee returns the broker's fee on an interest amount, rounded
