@@ -40,6 +40,15 @@ func (r Rules) stepRounding() state.RoundingMode {
 	return state.RoundToNearest
 }
 
+// chargeRounding is the mode that rounds a computed charge to the loan scale:
+// up with fixLendingProtocolV1_2, or the mode the charge had before.
+func (r Rules) chargeRounding(before state.RoundingMode) state.RoundingMode {
+	if r.FixLendingProtocolV1_2 {
+		return state.RoundUpward
+	}
+	return before
+}
+
 // N is a large-scale XRPLNumber, the type every lending computation runs on.
 type N = state.XRPLNumber
 
@@ -146,6 +155,18 @@ func IsRounded(asset Asset, value N, scale int) bool {
 	down := roundToAsset(asset, value, scale, state.RoundDownward)
 	up := roundToAsset(asset, value, scale, state.RoundUpward)
 	return down.Equal(up)
+}
+
+// fitsAtLoanScale reports whether total is held exactly at the loan scale.
+func fitsAtLoanScale(asset Asset, total N, loanScale int) bool {
+	switch {
+	case asset.Native:
+		return total.Cmp(numLike(total, int64(state.MaxNativeDrops), 0)) <= 0
+	case asset.Integral:
+		return total.Cmp(numLike(total, int64(protocol.MaxMPTokenAmount), 0)) <= 0
+	default:
+		return total.Cmp(numLike(total, 1, 16+loanScale)) < 0
+	}
 }
 
 func loanPeriodicRateLike(reference N, interestRate uint32, paymentInterval uint32, mode state.RoundingMode) N {

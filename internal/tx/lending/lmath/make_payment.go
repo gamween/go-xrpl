@@ -80,7 +80,7 @@ func computeLatePayment(rules Rules, asset Asset, now uint32, principalOutstandi
 		return ExtendedPaymentComponents{}, ter.TecTOO_SOON
 	}
 	latePaymentInterest := loanLatePaymentInterest(principalOutstanding, lateInterestRate, now, nextDueDate, rules.stepRounding())
-	interest := roundToAssetNearest(asset, latePaymentInterest, loanScale)
+	interest := roundToAsset(asset, latePaymentInterest, loanScale, rules.chargeRounding(state.RoundToNearest))
 	roundedLateInterest, roundedLateManagementFee := computeInterestAndFeeParts(rules, asset, interest, managementFeeRate, loanScale)
 	late := newExtended(periodic.PaymentComponents,
 		periodic.UntrackedManagementFee.Add(latePaymentFee).Add(roundedLateManagementFee),
@@ -100,7 +100,7 @@ func computeFullPayment(rules Rules, asset Asset, now uint32, principalOutstandi
 	}
 	theoreticalPrincipal := loanPrincipalFromPeriodicPayment(rules, periodicPayment, periodicRate, paymentRemaining)
 	fullPaymentInterest := ComputeFullPaymentInterest(rules, theoreticalPrincipal, periodicRate, now, paymentInterval, prevPaymentDate, startDate, closeInterestRate)
-	interest := roundToAsset(asset, fullPaymentInterest, loanScale, state.RoundDownward)
+	interest := roundToAsset(asset, fullPaymentInterest, loanScale, rules.chargeRounding(state.RoundDownward))
 	roundedFullInterest, roundedFullManagementFee := computeInterestAndFeeParts(rules, asset, interest, managementFeeRate, loanScale)
 	full := newExtended(
 		PaymentComponents{
@@ -115,6 +115,38 @@ func computeFullPayment(rules Rules, asset Asset, now uint32, principalOutstandi
 		return ExtendedPaymentComponents{}, ter.TecINSUFFICIENT_PAYMENT
 	}
 	return full, ter.TesSUCCESS
+}
+
+// amortization is a loan's schedule at full precision.
+type amortization struct {
+	periodicPayment N
+	principal       N
+	payments        uint32
+}
+
+func (a amortization) value(mode state.RoundingMode) N {
+	return a.periodicPayment.MulRounded(numULike(a.periodicPayment, a.payments), mode)
+}
+
+func (a amortization) interest(mode state.RoundingMode) N {
+	return a.value(mode).AddRounded(a.principal.Negate(), mode)
+}
+
+// reamortizedValue carries over the rounding that the old value held over its payments.
+func reamortizedValue(asset Asset, scale int, old LoanState, principal N, oldSchedule, newSchedule amortization) N {
+	const up = state.RoundUpward
+	carried := maxN(zeroLike(principal), old.ValueOutstanding.AddRounded(oldSchedule.value(state.RoundDownward).Negate(), up))
+	value := roundToAsset(asset, newSchedule.value(up).AddRounded(carried, up), scale, up)
+	return maxN(minN(value, old.ValueOutstanding), principal)
+}
+
+// reamortizedFee cuts the management fee without raising the interest due to the vault.
+func reamortizedFee(asset Asset, scale int, old LoanState, interest N, feeRate uint32, oldSchedule, newSchedule amortization) N {
+	const up = state.RoundUpward
+	interestDrop := oldSchedule.interest(up).AddRounded(newSchedule.interest(state.RoundDownward).Negate(), up)
+	feeCut := roundToAsset(asset, TenthBipsOfValueRounded(interestDrop, feeRate, up), scale, up)
+	fee := maxN(old.ManagementFeeDue.Sub(feeCut), interest.Sub(old.InterestDue))
+	return clampN(fee, zeroLike(fee), minN(old.ManagementFeeDue, interest))
 }
 
 // tryOverpayment re-amortizes the loan in a sandbox to validate an overpayment
@@ -139,8 +171,22 @@ func tryOverpayment(rules Rules, asset Asset, loanScale int, overpaymentComponen
 	}
 
 	principalOutstanding := clampN(roundToAsset(asset, newTheoreticalState.PrincipalOutstanding, loanScale, state.RoundUpward), zeroLike(roundedOldState.PrincipalOutstanding), roundedOldState.PrincipalOutstanding)
-	totalValueOutstanding := clampN(roundToAsset(asset, principalOutstanding.Add(newTheoreticalState.InterestOutstanding()), loanScale, state.RoundUpward), zeroLike(roundedOldState.ValueOutstanding), roundedOldState.ValueOutstanding)
-	managementFeeOutstanding := clampN(roundToAssetNearest(asset, newTheoreticalState.ManagementFeeDue, loanScale), zeroLike(roundedOldState.ManagementFeeDue), roundedOldState.ManagementFeeDue)
+	if rules.FixLendingProtocolV1_2 && !gtZero(principalOutstanding) {
+		return LoanPaymentParts{}, LoanProperties{}, false, ter.TesSUCCESS
+	}
+	var totalValueOutstanding, managementFeeOutstanding N
+	switch {
+	case !rules.FixLendingProtocolV1_2:
+		totalValueOutstanding = clampN(roundToAsset(asset, principalOutstanding.Add(newTheoreticalState.InterestOutstanding()), loanScale, state.RoundUpward), zeroLike(roundedOldState.ValueOutstanding), roundedOldState.ValueOutstanding)
+		managementFeeOutstanding = clampN(roundToAssetNearest(asset, newTheoreticalState.ManagementFeeDue, loanScale), zeroLike(roundedOldState.ManagementFeeDue), roundedOldState.ManagementFeeDue)
+	case periodicRate.IsZero():
+		totalValueOutstanding, managementFeeOutstanding = principalOutstanding, zeroLike(principalOutstanding)
+	default:
+		oldSchedule := amortization{periodicPayment, theoreticalState.PrincipalOutstanding, paymentRemaining}
+		newSchedule := amortization{newLoanProperties.PeriodicPayment, newTheoreticalPrincipal, paymentRemaining}
+		totalValueOutstanding = reamortizedValue(asset, loanScale, roundedOldState, principalOutstanding, oldSchedule, newSchedule)
+		managementFeeOutstanding = reamortizedFee(asset, loanScale, roundedOldState, totalValueOutstanding.Sub(principalOutstanding), managementFeeRate, oldSchedule, newSchedule)
+	}
 
 	roundedNewState := ConstructLoanState(totalValueOutstanding, principalOutstanding, managementFeeOutstanding)
 	newLoanProperties.LoanState = roundedNewState
@@ -234,7 +280,14 @@ func LoanMakePayment(rules Rules, asset Asset, now uint32, loan *LoanAccount, ma
 	totalParts := newParts(loan.PrincipalOutstanding)
 	totalPaid := zeroLike(loan.PrincipalOutstanding)
 	numPayments := 0
+	fitsWith := func(next N) bool {
+		return !rules.FixLendingProtocolV1_2 || fitsAtLoanScale(asset, totalPaid.AddRounded(next, state.RoundUpward), loanScale)
+	}
 	for amount.Cmp(totalPaid.Add(periodic.TotalDue)) >= 0 && loan.PaymentRemaining > 0 && numPayments < protocol.LoanMaximumPaymentsPerTransaction {
+		// The first instalment is always paid.
+		if numPayments > 0 && !fitsWith(periodic.TotalDue) {
+			break
+		}
 		totalPaid = totalPaid.Add(periodic.TotalDue)
 		p := doPayment(periodic, loan)
 		totalParts.add(p)
@@ -263,7 +316,7 @@ func LoanMakePayment(rules Rules, asset Asset, now uint32, loan *LoanAccount, ma
 		if rules.FixCleanup3_2_0 {
 			overpayment = roundToAsset(asset, overpaymentRaw, loanScale, state.RoundDownward)
 		}
-		if !rules.FixCleanup3_2_0 || gtZero(overpayment) {
+		if (!rules.FixCleanup3_2_0 || gtZero(overpayment)) && fitsWith(overpayment) {
 			overpaymentComponents := computeOverpaymentComponents(rules, asset, loanScale, overpayment, loan.OverpaymentInterestRate, loan.OverpaymentFee, managementFeeRate)
 			if gtZero(overpaymentComponents.TrackedPrincipalDelta) {
 				oParts, ok, err := doOverpayment(rules, asset, loanScale, overpaymentComponents, loan, periodicRate, loan.PaymentRemaining, managementFeeRate)

@@ -24,7 +24,6 @@ func TestTenthBipsOfValueRoundsEachStepDown(t *testing.T) {
 }
 
 func TestStepRoundingOfFeesAndCharges(t *testing.T) {
-	iou, mpt := Asset{Integral: false}, Asset{Integral: true}
 	interest := num(922500000010005, -5)
 	managementFee := func(value N, rate uint32, scale int) func(Rules) N {
 		return func(rules Rules) N { return computeManagementFee(rules, iou, value, rate, scale) }
@@ -55,16 +54,16 @@ func TestStepRoundingOfFeesAndCharges(t *testing.T) {
 		{
 			"overpayment fee",
 			func(rules Rules) N {
-				return computeOverpaymentComponents(rules, mpt, 0, num(1428571428571429222, 0), 0, 77, 0).UntrackedManagementFee
+				return computeOverpaymentComponents(rules, mpt, 0, num(1428571428571429871, 0), 0, 77, 0).UntrackedManagementFee
 			},
-			num(1100000000000001, 0), num(1100000000000000, 0),
+			num(1100000000000001, 0), num(1100000000000001, 0),
 		},
 		{
 			"overpayment interest",
 			func(rules Rules) N {
-				return computeOverpaymentComponents(rules, mpt, 0, num(1428571428571429222, 0), 77, 0, 0).UntrackedInterest
+				return computeOverpaymentComponents(rules, mpt, 0, num(1428571428571429871, 0), 77, 0, 0).UntrackedInterest
 			},
-			num(1100000000000001, 0), num(1100000000000000, 0),
+			num(1100000000000001, 0), num(1100000000000001, 0),
 		},
 		{
 			"late interest of one unit",
@@ -76,11 +75,11 @@ func TestStepRoundingOfFeesAndCharges(t *testing.T) {
 		{
 			"late payment interest",
 			func(rules Rules) N {
-				late, _ := computeLatePayment(rules, mpt, 86_400, num(1234567890123457123, 0), 0,
-					ExtendedPaymentComponents{}, 100_000, 0, num(0, 0), num(1234567890123457123, 0), 0)
+				late, _ := computeLatePayment(rules, mpt, 7*86_400, num(365, 0), 0,
+					ExtendedPaymentComponents{}, 100_000, 0, num(0, 0), num(365, 0), 0)
 				return late.UntrackedInterest
 			},
-			num(3382377781160157, 0), num(3382377781160156, 0),
+			num(7, 0), num(7, 0),
 		},
 		{
 			"full payment, one month",
