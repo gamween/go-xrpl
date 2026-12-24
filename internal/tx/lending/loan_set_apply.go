@@ -256,7 +256,7 @@ func (l *LoanSet) Apply(ctx *tx.ApplyContext) ter.Result {
 	paymentInterval := valOr(l.PaymentInterval, minPaymentInterval)
 	paymentTotal := valOr(l.PaymentTotal, 1)
 
-	props, fits := computeIfRepresentable(ctx.Rules(), func() lmath.LoanProperties {
+	props, fits := lmath.ComputeIfRepresentable(mathRules(ctx.Rules()), func() lmath.LoanProperties {
 		return lmath.ComputeLoanProperties(mathRules(ctx.Rules()), mAsset, principal, interestRate, paymentInterval, paymentTotal, uint32(b.ManagementFeeRate), vaultScale)
 	})
 	if !fits {

@@ -40,14 +40,14 @@ func TestComputeIfRepresentable(t *testing.T) {
 					return lmath.ComputeLoanProperties(mathRules(withFix), tc.asset, number(principal), 0, minPaymentInterval, 1, 0, 0).LoanState.ValueOutstanding
 				}
 			}
-			if got, ok := computeIfRepresentable(withFix, loanValue(tc.largest)); !ok || got.Cmp(number(tc.largest)) != 0 {
-				t.Errorf("computeIfRepresentable(%s) = %s, %v, want the value", tc.largest, got, ok)
+			if got, ok := lmath.ComputeIfRepresentable(mathRules(withFix), loanValue(tc.largest)); !ok || got.Cmp(number(tc.largest)) != 0 {
+				t.Errorf("ComputeIfRepresentable(%s) = %s, %v, want the value", tc.largest, got, ok)
 			}
-			if _, ok := computeIfRepresentable(withFix, loanValue(tc.above)); ok {
-				t.Errorf("computeIfRepresentable(%s) succeeded", tc.above)
+			if _, ok := lmath.ComputeIfRepresentable(mathRules(withFix), loanValue(tc.above)); ok {
+				t.Errorf("ComputeIfRepresentable(%s) succeeded", tc.above)
 			}
-			if recovered := recoverPanic(func() { computeIfRepresentable(withoutFix, loanValue(tc.above)) }); recovered == nil {
-				t.Errorf("computeIfRepresentable(%s) did not panic without the fix", tc.above)
+			if recovered := recoverPanic(func() { lmath.ComputeIfRepresentable(mathRules(withoutFix), loanValue(tc.above)) }); recovered == nil {
+				t.Errorf("ComputeIfRepresentable(%s) did not panic without the fix", tc.above)
 			}
 		})
 	}
@@ -58,10 +58,10 @@ func TestComputeIfRepresentable(t *testing.T) {
 				return lmath.ComputeLoanProperties(mathRules(withFix), iou, number("1000"), protocol.TenthBipsPerUnity, paymentInterval, 74_000, 0, 0)
 			}
 		}
-		if _, ok := computeIfRepresentable(withFix, loanAt(protocol.SecondsInYear)); !ok {
+		if _, ok := lmath.ComputeIfRepresentable(mathRules(withFix), loanAt(protocol.SecondsInYear)); !ok {
 			t.Error("a payment factor in range was refused")
 		}
-		if _, ok := computeIfRepresentable(withFix, loanAt(2*protocol.SecondsInYear)); ok {
+		if _, ok := lmath.ComputeIfRepresentable(mathRules(withFix), loanAt(2*protocol.SecondsInYear)); ok {
 			t.Error("a payment factor out of range was accepted")
 		}
 	})
@@ -72,7 +72,7 @@ func TestComputeIfRepresentable(t *testing.T) {
 			func() int { panic("unrelated") },
 			func() int { return empty[0] },
 		} {
-			if recovered := recoverPanic(func() { computeIfRepresentable(withFix, unrelated) }); recovered == nil {
+			if recovered := recoverPanic(func() { lmath.ComputeIfRepresentable(mathRules(withFix), unrelated) }); recovered == nil {
 				t.Error("an unrelated panic was recovered")
 			}
 		}

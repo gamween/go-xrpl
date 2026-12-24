@@ -59,7 +59,7 @@ func checkOptionalBrokerCoverInflow(v *vault.VaultLending, b *loanBrokerData, ro
 	}
 	cover := lendNumForRules(b.CoverAvailable, rules)
 	base := vault.VaultBaseScaleForLending(v, rules)
-	posterior, fits := computeIfRepresentable(rules, func() int {
+	posterior, fits := lmath.ComputeIfRepresentable(mathRules(rules), func() int {
 		return vault.PosteriorScale(v, cover, rounded, rules)
 	})
 	if !fits || posterior != base {

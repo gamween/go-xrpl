@@ -196,18 +196,28 @@ func TestLoanSetTotalValueAboveXRPRange(t *testing.T) {
 }
 
 func TestLoanPayLateInterestAboveXRPRange(t *testing.T) {
-	const twentyFiveYears = 25 * 365 * 24 * 60 * 60
-	f := newXRPRangeBroker(t, vault.VaultVersionFixedPrecision, 5_000_000_000_000_000)
-	jtx.RequireTxSuccess(t, f.submitLoan(t, "5000000000000000", func(set *lending.LoanSet) {
-		rate, interval := uint32(100_000), uint32(600)
-		set.LateInterestRate, set.PaymentInterval = &rate, &interval
-	}))
-	loanKey := keylet.Loan(f.brokerKey.Key, 1)
-	dueDate, ok := decodeLendingEntry(t, f.env, loanKey)["NextPaymentDueDate"].(uint32)
-	require.True(t, ok)
-	f.env.CloseToParentCloseTime(dueDate + twentyFiveYears)
+	const twentyFiveYears = 25 * oneYear
+	for _, tc := range []struct {
+		fix  bool
+		want ter.Result
+	}{{false, ter.TefEXCEPTION}, {true, ter.TecINSUFFICIENT_PAYMENT}} {
+		t.Run(lendingFixName(tc.fix), func(t *testing.T) {
+			f := newXRPRangeBroker(t, vault.VaultVersionFixedPrecision, 5_000_000_000_000_000)
+			f.setLendingFix(t, tc.fix, vault.VaultVersionFixedPrecision)
+			jtx.RequireTxSuccess(t, f.submitLoan(t, "5000000000000000", func(set *lending.LoanSet) {
+				rate, interval := uint32(100_000), uint32(600)
+				set.LateInterestRate, set.PaymentInterval = &rate, &interval
+			}))
+			loanKey := keylet.Loan(f.brokerKey.Key, 1)
+			dueDate, ok := decodeLendingEntry(t, f.env, loanKey)["NextPaymentDueDate"].(uint32)
+			require.True(t, ok)
+			f.env.CloseToParentCloseTime(dueDate + twentyFiveYears)
+			before := decodeLendingEntry(t, f.env, loanKey)
 
-	requireRefused(t, f.payLate(1, 5_000_000_000_000_000), ter.TefEXCEPTION)
+			requireRefused(t, f.payLate(1, 5_000_000_000_000_000), tc.want)
+			require.Equal(t, before, decodeLendingEntry(t, f.env, loanKey))
+		})
+	}
 }
 
 func TestLoanPayTakesAssetsTotalAboveXRPRange(t *testing.T) {

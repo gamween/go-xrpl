@@ -87,11 +87,18 @@ func computeLatePayment(rules Rules, asset Asset, now uint32, loan *LoanAccount,
 	}
 	latePaymentInterest := lateInstalmentInterest(loan.PrincipalOutstanding, principalRepaid, loan.LateInterestRate,
 		now, loan.NextPaymentDueDate, loan.PaymentInterval, rules.stepRounding())
-	interest := roundToAsset(asset, latePaymentInterest, loan.LoanScale, rules.chargeRounding(state.RoundToNearest))
-	roundedLateInterest, roundedLateManagementFee := computeInterestAndFeeParts(rules, asset, interest, managementFeeRate, loan.LoanScale)
+	type interestParts struct{ interest, managementFee N }
+	rounded, fits := ComputeIfRepresentable(rules, func() interestParts {
+		charge := roundToAsset(asset, latePaymentInterest, loan.LoanScale, rules.chargeRounding(state.RoundToNearest))
+		interest, managementFee := computeInterestAndFeeParts(rules, asset, charge, managementFeeRate, loan.LoanScale)
+		return interestParts{interest, managementFee}
+	})
+	if !fits {
+		return ExtendedPaymentComponents{}, ter.TecINSUFFICIENT_PAYMENT
+	}
 	late := newExtended(periodic.PaymentComponents,
-		periodic.UntrackedManagementFee.Add(loan.LatePaymentFee).Add(roundedLateManagementFee),
-		periodic.UntrackedInterest.Add(roundedLateInterest))
+		periodic.UntrackedManagementFee.Add(loan.LatePaymentFee).Add(rounded.managementFee),
+		periodic.UntrackedInterest.Add(rounded.interest))
 	if amount.Cmp(late.TotalDue) < 0 {
 		return ExtendedPaymentComponents{}, ter.TecINSUFFICIENT_PAYMENT
 	}
