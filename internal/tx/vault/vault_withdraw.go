@@ -166,6 +166,11 @@ func (v *VaultWithdraw) Preclaim(view tx.ReadOnlyLedgerView, config tx.EngineCon
 	if derr != nil {
 		return ter.TemMALFORMED
 	}
+	// XRP has no issuer, so the zero account ID stands for it.
+	issuer, _ := vaultAssetIssuer(vd)
+	if config.RequireRules().Enabled(amendment.FeatureFixLendingProtocolV1_2) && dstID != accountID && dstID != issuer {
+		return ter.TecNO_PERMISSION
+	}
 	asset := vaultAssetOf(vd)
 	if res := canTransfer(
 		view,
@@ -216,7 +221,6 @@ func (v *VaultWithdraw) Preclaim(view tx.ReadOnlyLedgerView, config tx.EngineCon
 			}
 		}
 	}
-	issuer, _ := vaultAssetIssuer(vd)
 	if fix340 && vd.Flags&VaultFlagPrivate != 0 && dstID != accountID && dstID != issuer {
 		issuance, err := readMPTIssuance(view, vd.ShareMPTID)
 		if err != nil || issuance == nil {

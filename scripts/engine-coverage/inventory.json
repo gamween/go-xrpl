@@ -13170,15 +13170,15 @@
             },
             {
               "name": "TestValidVault_FixedPrecisionBalanceWriters",
-              "line": 1175
+              "line": 1231
             },
             {
               "name": "TestValidVault_FixedPrecisionRejectsUnrepresentableAssetsDeployed",
-              "line": 1120
+              "line": 1176
             },
             {
               "name": "TestValidVault_FixedPrecisionZeroSharesRejectsAssetsDeployed",
-              "line": 1144
+              "line": 1200
             },
             {
               "name": "TestValidVault_IOUAssetReconciliation",
@@ -13186,7 +13186,7 @@
             },
             {
               "name": "TestValidVault_LegacyLossWriterRestrictionsRemain",
-              "line": 1223
+              "line": 1279
             },
             {
               "name": "TestValidVault_StructuralViolations",
@@ -13697,7 +13697,7 @@
         "Apply": [
           {
             "path": "internal/tx/vault/vault_withdraw.go",
-            "line": 442,
+            "line": 446,
             "symbol": "VaultWithdraw.Apply"
           }
         ]
@@ -13795,7 +13795,7 @@
           "tests": [
             {
               "name": "TestValidVault_DirectCheckWithoutFeeContextDoesNotCreditDestination",
-              "line": 962
+              "line": 1018
             },
             {
               "name": "TestValidVault_IOUAssetReconciliation",
@@ -13811,7 +13811,11 @@
             },
             {
               "name": "TestValidVault_IOUWithdrawDevnetReplays",
-              "line": 760
+              "line": 816
+            },
+            {
+              "name": "TestValidVault_ThirdPartyWithdrawTransferFee",
+              "line": 670
             }
           ],
           "kind": "Go source reference; execution is tracked separately"
@@ -14946,7 +14950,7 @@
         "Apply": [
           {
             "path": "internal/tx/lending/loan_broker_apply.go",
-            "line": 691,
+            "line": 693,
             "symbol": "LoanBrokerCoverWithdraw.Apply"
           }
         ]
@@ -15111,14 +15115,14 @@
         "Preclaim": [
           {
             "path": "internal/tx/lending/loan_broker_apply.go",
-            "line": 814,
+            "line": 816,
             "symbol": "LoanBrokerCoverClawback.Preclaim"
           }
         ],
         "Apply": [
           {
             "path": "internal/tx/lending/loan_broker_apply.go",
-            "line": 906,
+            "line": 908,
             "symbol": "LoanBrokerCoverClawback.Apply"
           }
         ]
@@ -15500,7 +15504,7 @@
           "tests": [
             {
               "name": "TestValidVault_FixedPrecisionBalanceWriters",
-              "line": 1176
+              "line": 1232
             }
           ],
           "kind": "Go source reference; execution is tracked separately"
@@ -15862,15 +15866,15 @@
           "tests": [
             {
               "name": "TestValidVault_FixedPrecisionBalanceWriters",
-              "line": 1178
+              "line": 1234
             },
             {
               "name": "TestValidVault_FixedPrecisionLossUsesDeployedBalance",
-              "line": 1083
+              "line": 1139
             },
             {
               "name": "TestValidVault_LegacyLossWriterRestrictionsRemain",
-              "line": 1225
+              "line": 1281
             }
           ],
           "kind": "Go source reference; execution is tracked separately"
@@ -16073,11 +16077,11 @@
           "tests": [
             {
               "name": "TestValidVault_FixedPrecisionBalanceWriters",
-              "line": 1177
+              "line": 1233
             },
             {
               "name": "TestValidVault_LegacyLossWriterRestrictionsRemain",
-              "line": 1224
+              "line": 1280
             }
           ],
           "kind": "Go source reference; execution is tracked separately"

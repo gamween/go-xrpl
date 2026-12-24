@@ -961,6 +961,7 @@ func (c *vvChecker) reconcileWithdrawAssets(beforeVault, afterVault vvVault, vau
 			expectedDestinationDelta := localPseudoDeltaAssets.Negate()
 			rate := c.transferRate(vaultAsset)
 			feeAdjusted := c.rules != nil && c.rules.Enabled(amendment.FeatureFixCleanup3_5_0) &&
+				!c.rules.Enabled(amendment.FeatureFixLendingProtocolV1_2) &&
 				distinctDestination && !vaultAsset.isXRP && c.txAccountID != vaultAsset.issuerID() &&
 				rate != txcore.TransferRateParity
 			if feeAdjusted {

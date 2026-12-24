@@ -582,6 +582,24 @@ func (l *LoanBrokerCoverWithdraw) Preclaim(view tx.ReadOnlyLedgerView, config tx
 	if !amountAssetMatches(l.Amount, asset) {
 		return ter.TecWRONG_ASSET
 	}
+	// XRP has no issuer, so the zero account ID stands for it.
+	var issuerID [20]byte
+	if asset.IsMPT() {
+		id, err := mptutil.DecodeID(asset.MPTIssuanceID)
+		if err != nil {
+			return ter.TefINTERNAL
+		}
+		issuerID = mptutil.Issuer(id)
+	} else if !asset.IsNative() {
+		id, err := state.DecodeAccountID(asset.Issuer)
+		if err != nil {
+			return ter.TefINTERNAL
+		}
+		issuerID = id
+	}
+	if config.RequireRules().Enabled(amendment.FeatureFixLendingProtocolV1_2) && dstID != accountID && dstID != issuerID {
+		return ter.TecNO_PERMISSION
+	}
 	fix320 := config.RequireRules().FixCleanup3_2_0Enabled()
 	integral := assetIntegral(asset)
 	rawAmount := amountToLendNumForRules(l.Amount, config.RequireRules())
@@ -632,31 +650,15 @@ func (l *LoanBrokerCoverWithdraw) Preclaim(view tx.ReadOnlyLedgerView, config tx
 		if res := mptutil.CheckWithdrawFreeze(view, b.Account, accountID, dstID, asset); res != ter.TesSUCCESS {
 			return res
 		}
-	} else if !asset.IsNative() {
-		var issuerID [20]byte
-		if asset.IsMPT() {
-			id, err := mptutil.DecodeID(asset.MPTIssuanceID)
-			if err != nil {
-				return ter.TefINTERNAL
+	} else if !asset.IsNative() && dstID != issuerID {
+		if mptutil.IsAssetFrozen(view, asset, b.Account) {
+			if asset.IsMPT() {
+				return ter.TecLOCKED
 			}
-			issuerID = mptutil.Issuer(id)
-		} else {
-			id, err := state.DecodeAccountID(asset.Issuer)
-			if err != nil {
-				return ter.TefINTERNAL
-			}
-			issuerID = id
+			return ter.TecFROZEN
 		}
-		if dstID != issuerID {
-			if mptutil.IsAssetFrozen(view, asset, b.Account) {
-				if asset.IsMPT() {
-					return ter.TecLOCKED
-				}
-				return ter.TecFROZEN
-			}
-			if res := mptutil.CheckDeepFrozen(view, dstID, asset); res != ter.TesSUCCESS {
-				return res
-			}
+		if res := mptutil.CheckDeepFrozen(view, dstID, asset); res != ter.TesSUCCESS {
+			return res
 		}
 	}
 
