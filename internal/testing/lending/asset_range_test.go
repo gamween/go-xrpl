@@ -257,7 +257,7 @@ func TestLoanBrokerCoverDepositAboveAssetRange(t *testing.T) {
 		{"XRP", 100_000_000_000_000_000},
 		{"MPT", math.MaxInt64},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		forEachLendingFix(t, tc.name, ter.TefEXCEPTION, func(t *testing.T, fix bool, want ter.Result) {
 			env := newVersionedLendingEnv(t, vault.VaultVersionFixedPrecision)
 			owner, issuer := jtx.NewAccount("range-owner"), jtx.NewAccount("range-issuer")
 			env.FundAmount(owner, 10_000_000_000)
@@ -271,6 +271,7 @@ func TestLoanBrokerCoverDepositAboveAssetRange(t *testing.T) {
 				asset, amount = tx.Asset{MPTIssuanceID: token.IssuanceID()}, token.MPTAmount
 			}
 			f := newRangeBroker(t, env, owner, issuer, asset, amount(1_000))
+			f.setLendingFix(t, fix, vault.VaultVersionFixedPrecision)
 			jtx.RequireTxSuccess(t, env.Submit(lending.NewLoanBrokerCoverDeposit(owner.Address, f.brokerID, amount(2))))
 			before := decodeLendingEntry(t, env, f.brokerKey)
 
@@ -278,9 +279,7 @@ func TestLoanBrokerCoverDepositAboveAssetRange(t *testing.T) {
 			jtx.RequireTxClaimed(t, result, ter.TecLIMIT_EXCEEDED.String())
 			require.Equal(t, before, decodeLendingEntry(t, env, f.brokerKey))
 
-			result = env.Submit(lending.NewLoanBrokerCoverDeposit(owner.Address, f.brokerID, amount(tc.maximum)))
-			require.Equal(t, ter.TefEXCEPTION.String(), result.Code)
-			require.False(t, result.Applied)
+			requireRefused(t, env.Submit(lending.NewLoanBrokerCoverDeposit(owner.Address, f.brokerID, amount(tc.maximum))), want)
 			require.Equal(t, before, decodeLendingEntry(t, env, f.brokerKey))
 		})
 	}

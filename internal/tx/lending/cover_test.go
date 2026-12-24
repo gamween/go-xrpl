@@ -183,3 +183,40 @@ func TestCheckOptionalBrokerCoverInflowAtOpenLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckOptionalBrokerCoverInflowAboveAssetRange(t *testing.T) {
+	withoutFix := amendment.NewRules([][32]byte{amendment.FeatureLendingProtocol, amendment.FeatureFixCleanup3_4_0})
+	withFix := amendment.NewRules([][32]byte{
+		amendment.FeatureLendingProtocol, amendment.FeatureFixCleanup3_4_0, amendment.FeatureFixLendingProtocolV1_2,
+	})
+	for _, tc := range []struct {
+		name             string
+		asset            tx.Asset
+		cover            string
+		toMaximum, above string
+	}{
+		{"XRP", tx.Asset{Currency: "XRP"}, "1e7", "99999999990000000", "99999999990000001"},
+		{"MPT", tx.Asset{MPTIssuanceID: "000000010000000000000000000000000000000000000001"}, "2", "9223372036854775805", "9223372036854775807"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check := func(rules *amendment.Rules, version uint8, inflow string) ter.Result {
+				v := &vault.VaultLending{VaultInfo: vault.VaultInfo{Asset: tc.asset}, LEVersion: version}
+				return checkOptionalBrokerCoverInflow(v, &loanBrokerData{CoverAvailable: tc.cover}, lendNumForRules(inflow, rules), rules)
+			}
+			for _, rules := range []*amendment.Rules{withoutFix, withFix} {
+				if got := check(rules, vault.VaultVersionFixedPrecision, tc.toMaximum); got != ter.TecLIMIT_EXCEEDED {
+					t.Errorf("cover up to the maximum = %v, want tecLIMIT_EXCEEDED", got)
+				}
+				if got := check(rules, vault.VaultVersionCashBasis, tc.above); got != ter.TesSUCCESS {
+					t.Errorf("cash basis cover = %v, want tesSUCCESS", got)
+				}
+			}
+			if got := check(withFix, vault.VaultVersionFixedPrecision, tc.above); got != ter.TecLIMIT_EXCEEDED {
+				t.Errorf("cover above the maximum = %v, want tecLIMIT_EXCEEDED", got)
+			}
+			if recovered := recoverPanic(func() { check(withoutFix, vault.VaultVersionFixedPrecision, tc.above) }); recovered == nil {
+				t.Error("cover above the maximum did not panic without the fix")
+			}
+		})
+	}
+}
