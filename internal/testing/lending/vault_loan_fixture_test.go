@@ -31,6 +31,7 @@ type vaultLoanScenario struct {
 	vaultFlags           uint32
 	withoutFix           bool
 	ownerHolds           bool
+	issuerOwns           bool
 	managementFeeRate    uint16
 	investment           uint32
 	scale                *uint8
@@ -84,6 +85,9 @@ func newVaultBrokerFixture(t *testing.T, s vaultLoanScenario) *vaultLoanFixture 
 		issuer: jtx.NewAccount("issuer"), owner: jtx.NewAccount("owner"), borrower: jtx.NewAccount("borrower"),
 	}
 	accounts := []*jtx.Account{f.owner, f.borrower}
+	if s.issuerOwns {
+		f.owner, accounts = f.issuer, accounts[1:]
+	}
 	for i := range s.deposits {
 		if s.ownerHolds && i == 0 {
 			f.holders = append(f.holders, f.owner)
