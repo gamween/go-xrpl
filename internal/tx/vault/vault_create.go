@@ -88,8 +88,26 @@ func (v *VaultCreate) GetFlagsMask(rules *amendment.Rules) uint32 {
 }
 
 func (v *VaultCreate) Validate() error {
+	return v.validate(nil)
+}
+
+// PreflightWithRules validates the transaction using the active amendments.
+func (v *VaultCreate) PreflightWithRules(rules *amendment.Rules) error {
+	if err := v.validate(rules); err != nil {
+		return err
+	}
+	return v.PreflightRules(rules)
+}
+
+func (v *VaultCreate) validate(rules *amendment.Rules) error {
 	if err := v.BaseTx.Validate(); err != nil {
 		return err
+	}
+
+	// The JSON parser refuses the reserved "XRP" code, a binary transaction can carry it.
+	if rules != nil && rules.Enabled(amendment.FeatureFixLendingProtocolV1_2) &&
+		!v.Asset.IsNative() && !v.Asset.IsMPT() && tx.IsBadCurrency(v.Asset.Currency) {
+		return ErrVaultBadCurrency
 	}
 
 	// Asset is required (an issued currency, XRP, or an MPT issuance).
@@ -162,7 +180,7 @@ func (v *VaultCreate) Validate() error {
 		}
 	}
 
-	return v.validateLifecycle()
+	return v.validateLifecycle(rules)
 }
 
 // isNativeAsset reports whether a is the native XRP asset.
@@ -222,7 +240,7 @@ func (v *VaultCreate) vaultKindValue() uint8 {
 	return VaultKindOpenEnded
 }
 
-func (v *VaultCreate) validateLifecycle() error {
+func (v *VaultCreate) validateLifecycle(rules *amendment.Rules) error {
 	kind := v.vaultKindValue()
 	if kind != VaultKindOpenEnded && kind != VaultKindClosedEnded {
 		return ErrVaultKindInvalid
@@ -238,7 +256,7 @@ func (v *VaultCreate) validateLifecycle() error {
 	if !subscriptionPresent || !redemptionPresent || v.SubscriptionDate == nil || v.RedemptionDate == nil {
 		return ErrVaultDatesRequired
 	}
-	if !IsValidClosedEndedGap(*v.SubscriptionDate, *v.RedemptionDate) {
+	if !IsValidClosedEndedGap(rules, *v.SubscriptionDate, *v.RedemptionDate) {
 		return ErrVaultDatesInvalid
 	}
 	return nil
@@ -359,7 +377,10 @@ func (v *VaultCreate) Apply(ctx *tx.ApplyContext) ter.Result {
 	txFlags := v.GetFlags()
 	mptFlags := uint32(0)
 	if txFlags&VaultFlagShareNonTransferable == 0 {
-		mptFlags |= entry.LsfMPTCanEscrow | entry.LsfMPTCanTrade | entry.LsfMPTCanTransfer
+		mptFlags |= entry.LsfMPTCanTrade | entry.LsfMPTCanTransfer
+		if !ctx.Rules().Enabled(amendment.FeatureFixLendingProtocolV1_2) {
+			mptFlags |= entry.LsfMPTCanEscrow
+		}
 	}
 	if txFlags&VaultFlagPrivate != 0 {
 		mptFlags |= entry.LsfMPTRequireAuth

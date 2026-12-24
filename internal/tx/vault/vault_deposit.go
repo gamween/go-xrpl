@@ -327,6 +327,15 @@ func (v *VaultDeposit) Apply(ctx *tx.ApplyContext) ter.Result {
 		return ter.TefINTERNAL
 	}
 
+	checkShareReserve := false
+	if asset.IsNative() && rules.Enabled(amendment.FeatureFixLendingProtocolV1_2) {
+		exists, eerr := ctx.View.Exists(keylet.MPTokenByID(vd.ShareMPTID, ctx.AccountID))
+		if eerr != nil {
+			return ter.TefINTERNAL
+		}
+		checkShareReserve = !exists
+	}
+
 	private := vd.Flags&VaultFlagPrivate != 0
 	if private && ctx.AccountID != vd.Owner {
 		if res := vaultDepositEnforceShareAuthorization(ctx, issuance, vd.ShareMPTID); res != ter.TesSUCCESS {
@@ -339,6 +348,11 @@ func (v *VaultDeposit) Apply(ctx *tx.ApplyContext) ter.Result {
 		if res := authorizeHolderMPToken(ctx, ctx.AccountID, vd.ShareMPTID); res != ter.TesSUCCESS {
 			return res
 		}
+	}
+
+	// OwnerCount is final here: a used Ticket and expired domain credentials are already deleted.
+	if checkShareReserve && ctx.PriorBalance() < ctx.AccountReserve(ctx.Account.OwnerCount)+uint64(v.Amount.Drops()) {
+		return ter.TecINSUFFICIENT_RESERVE
 	}
 
 	shareTotalN := state.NewXRPLNumberScaled(

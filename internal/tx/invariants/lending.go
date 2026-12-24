@@ -358,7 +358,7 @@ func checkValidLoanForTx(txn Transaction, result Result, entries []InvariantEntr
 				return violation
 			}
 			if found {
-				if violation := checkLoanRedemptionSchedule(after, vaultData); violation != nil {
+				if violation := checkLoanRedemptionSchedule(rules, after, vaultData); violation != nil {
 					return violation
 				}
 			}
@@ -538,7 +538,7 @@ func loanBrokerVault(view ReadView, loan decodedLendingEntry) (decodedLendingEnt
 	return broker, vaultData, nil
 }
 
-func checkLoanRedemptionSchedule(loan decodedLendingEntry, vaultData []byte) *InvariantViolation {
+func checkLoanRedemptionSchedule(rules *amendment.Rules, loan decodedLendingEntry, vaultData []byte) *InvariantViolation {
 	vaultFields, err := decodeEntry(vaultData)
 	if err != nil {
 		return lendingViolation("ValidLoan", fmt.Sprintf("could not decode Vault: %v", err))
@@ -555,13 +555,13 @@ func checkLoanRedemptionSchedule(loan decodedLendingEntry, vaultData []byte) *In
 	if !present {
 		return lendingViolation("ValidLoan", "closed-ended loan PaymentInterval is malformed")
 	}
-	remaining := uint64(u32Field(loan, "PaymentRemaining"))
 	redemption, present := u32FieldPresent(vaultFields, "RedemptionDate")
 	if !present {
 		return lendingViolation("ValidLoan", "closed-ended vault RedemptionDate is malformed")
 	}
-	if uint64(start)+uint64(interval)*remaining+vault.LoanRedemptionBuffer > uint64(redemption) {
-		return lendingViolation("ValidLoan", "closed-ended loan final payment must precede RedemptionDate by at least the redemption buffer")
+	remaining, grace := u32Field(loan, "PaymentRemaining"), u32Field(loan, "GracePeriod")
+	if !vault.IsValidClosedEndedLoanSchedule(rules, start, interval, remaining, grace, redemption) {
+		return lendingViolation("ValidLoan", "closed-ended loan schedule ends too close to RedemptionDate")
 	}
 	return nil
 }

@@ -148,6 +148,17 @@ func escrowCreatePreclaimMPT(view tx.ReadOnlyLedgerView, rules *amendment.Rules,
 		return result
 	}
 
+	// Shares issued before the fix keep lsfMPTCanEscrow, so the issuer decides.
+	if rules.Enabled(amendment.FeatureFixLendingProtocolV1_2) {
+		issuer, err := tx.ReadAccountRoot(view, issuerID)
+		if err != nil || issuer == nil {
+			return ter.TefINTERNAL
+		}
+		if issuer.HasVaultID() {
+			return ter.TecNO_PERMISSION
+		}
+	}
+
 	// Must have lsfMPTCanEscrow flag
 	if issuance.Flags&entry.LsfMPTCanEscrow == 0 {
 		return ter.TecNO_PERMISSION

@@ -658,6 +658,62 @@ func TestValidVault_IOUWithdrawDestinationRounding(t *testing.T) {
 	}
 }
 
+func TestValidVault_ThirdPartyWithdrawTransferFee(t *testing.T) {
+	owner, ownerAddr := vvTestAccount(t, 0x11)
+	pseudo, pseudoAddr := vvTestAccount(t, 0x22)
+	issuer, issuerAddr := vvTestAccount(t, 0x33)
+	destination, destinationAddr := vvTestAccount(t, 0x44)
+	shareMPTID := keylet.MakeMPTID(1, pseudo)
+	view := mapView{data: map[[32]byte][]byte{
+		keylet.Account(issuer).Key: mustSerializeAccount(t, &state.AccountRoot{Account: issuerAddr, TransferRate: 1_250_000_000}),
+	}}
+	withdraw := vvTx{txType: protocol.TxTypeVaultWithdraw, acct: ownerAddr, flat: map[string]any{
+		"Destination": destinationAddr,
+	}}
+	const mismatch = "withdrawal must change vault and destination balance by equal amount"
+	for _, tc := range []struct {
+		name  string
+		fix   bool
+		after string
+		want  string
+	}{
+		{name: "net payout without fix", after: "10000000000000400"},
+		{name: "gross payout without fix", after: "10000000000000500", want: mismatch},
+		{name: "net payout with fix", fix: true, after: "10000000000000400", want: mismatch},
+		{name: "gross payout with fix", fix: true, after: "10000000000000500"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			features := [][32]byte{
+				amendment.FeatureSingleAssetVault,
+				amendment.FeatureFixCleanup3_1_3,
+				amendment.FeatureFixCleanup3_2_0,
+				amendment.FeatureFixCleanup3_5_0,
+			}
+			if tc.fix {
+				features = append(features, amendment.FeatureFixLendingProtocolV1_2)
+			}
+			entries := []InvariantEntry{
+				{
+					EntryType: entry.TypeVault,
+					Before:    vvCraftIOUVault(t, ownerAddr, pseudoAddr, issuerAddr, shareMPTID, "1000", "1000"),
+					After:     vvCraftIOUVault(t, ownerAddr, pseudoAddr, issuerAddr, shareMPTID, "500", "500"),
+				},
+				vvIssuanceEntry(t, pseudo, shareMPTID, 1000, 500),
+				vvMPTokenEntry(t, owner, shareMPTID, 1000, 500),
+				vvIOULineEntry(t, pseudo, issuer, "1000", "500"),
+				vvIOULineEntry(t, destination, issuer, "9999999999999995", tc.after),
+			}
+			message := ""
+			if violation := checkValidVault(withdraw, TesSUCCESS, 0, entries, view, amendment.NewRules(features)); violation != nil {
+				message = violation.Message
+			}
+			if message != tc.want {
+				t.Fatalf("violation = %q, want %q", message, tc.want)
+			}
+		})
+	}
+}
+
 func TestValidVault_IOUWithdrawDevnetReplays(t *testing.T) {
 	decodeAccount := func(address string) [20]byte {
 		t.Helper()
