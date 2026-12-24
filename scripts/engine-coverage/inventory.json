@@ -15749,7 +15749,7 @@
         "Apply": [
           {
             "path": "internal/tx/lending/loan_apply.go",
-            "line": 225,
+            "line": 231,
             "symbol": "LoanManage.Apply"
           }
         ]

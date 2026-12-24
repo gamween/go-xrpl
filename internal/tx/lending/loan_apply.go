@@ -205,10 +205,16 @@ func (l *LoanManage) Preclaim(view tx.ReadOnlyLedgerView, config tx.EngineConfig
 	if loan.PaymentRemaining == 0 {
 		return ter.TecNO_PERMISSION
 	}
+	rules := config.RequireRules()
+	fixCleanup340 := rules.Enabled(amendment.FeatureFixCleanup3_4_0)
+	if flags&TfLoanUnimpair != 0 && rules.Enabled(amendment.FeatureFixLendingProtocolV1_2) &&
+		lmath.IsPaymentLate(config.ParentCloseTime, loan.NextPaymentDueDate, fixCleanup340) {
+		return ter.TecNO_PERMISSION
+	}
 	if flags&TfLoanDefault != 0 && !lmath.IsPaymentLate(
 		config.ParentCloseTime,
 		loan.NextPaymentDueDate+loan.GracePeriod,
-		config.RequireRules().Enabled(amendment.FeatureFixCleanup3_4_0),
+		fixCleanup340,
 	) {
 		return ter.TecTOO_SOON
 	}
