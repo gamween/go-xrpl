@@ -3,6 +3,7 @@ package payment
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"slices"
 
 	"github.com/LeJamon/go-xrpl/amendment"
@@ -135,6 +136,9 @@ type BookStep struct {
 	permRm       map[[32]byte]bool
 	ranked       bool
 	removalsSeen uint32
+
+	// selfCrossed holds the taker's own offers crossed over all runs of the step.
+	selfCrossed map[[32]byte]bool
 }
 
 // recordPermRm marks an offer key as an unconditional ("perm") removal — the
@@ -145,6 +149,28 @@ func (s *BookStep) recordPermRm(key [32]byte) {
 	}
 	s.permRm[key] = true
 	s.removalsSeen++
+}
+
+// recordSelfCross marks an offer that the taker crossed with its own new offer.
+func (s *BookStep) recordSelfCross(key [32]byte) {
+	s.recordPermRm(key)
+	if s.selfCrossed == nil {
+		s.selfCrossed = make(map[[32]byte]bool)
+	}
+	s.selfCrossed[key] = true
+}
+
+// selfCrossedOffers returns the taker's own offers that any strand crossed.
+func selfCrossedOffers(strands []Strand) map[[32]byte]bool {
+	offers := make(map[[32]byte]bool)
+	for _, strand := range strands {
+		for _, step := range strand {
+			if book, ok := step.(*BookStep); ok {
+				maps.Copy(offers, book.selfCrossed)
+			}
+		}
+	}
+	return offers
 }
 
 // PermRemovals returns the offers this BookStep removed unconditionally during
@@ -476,7 +502,7 @@ func (s *BookStep) forEachOffer(
 			if !offerQuality.WorseThan(*s.qualityLimit) &&
 				s.strandSrc == offerOwner && s.strandDst == offerOwner {
 				ofrsToRm[clobKey] = true
-				s.recordPermRm(clobKey)
+				s.recordSelfCross(clobKey)
 				if !offerAttempted {
 					currentQuality = nil
 				}

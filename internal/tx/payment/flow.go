@@ -403,6 +403,7 @@ func Flow(
 
 		// Delete removable offers from the accumulating sandbox
 		if len(iterOfrsToRm) > 0 {
+			selfCrossed := selfCrossedOffers(strands)
 			for _, k := range state.SortedLedgerKeys(iterOfrsToRm) {
 				retainOnFailure := false
 				if checkFunds {
@@ -423,7 +424,8 @@ func Flow(
 						Result:  offerCleanupResult(err),
 					}
 				}
-				if !retainOnFailure {
+				// A self-crossed offer is live again once a tec undoes the crossing.
+				if !retainOnFailure && !selfCrossed[k] {
 					accumSandbox.MarkPersistent(k)
 				}
 			}

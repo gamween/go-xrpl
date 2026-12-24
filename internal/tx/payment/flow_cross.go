@@ -59,6 +59,9 @@ type FlowCrossResult struct {
 	// RemovableOffers contains the removals that survive a discarded crossing.
 	RemovableOffers map[[32]byte]bool
 
+	// SelfCrossedOffers contains the taker's own offers crossed by the new offer.
+	SelfCrossedOffers map[[32]byte]bool
+
 	// Result is the transaction result code
 	Result ter.Result
 }
@@ -282,12 +285,13 @@ func FlowCross(
 	}
 
 	return FlowCrossResult{
-		TakerGot:        result.Out,
-		TakerPaid:       takerPaidGross,
-		TakerPaidNet:    takerPaidNet,
-		Sandbox:         sandbox,
-		RemovableOffers: result.RemovableOffers,
-		Result:          result.Result,
+		TakerGot:          result.Out,
+		TakerPaid:         takerPaidGross,
+		TakerPaidNet:      takerPaidNet,
+		Sandbox:           sandbox,
+		RemovableOffers:   result.RemovableOffers,
+		SelfCrossedOffers: selfCrossedOffers(strands),
+		Result:            result.Result,
 	}
 }
 

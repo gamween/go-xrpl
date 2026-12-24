@@ -150,6 +150,38 @@ func TestKilledOfferDoesNotKeepItsOfferSequenceCancel(t *testing.T) {
 	})
 }
 
+func TestSelfCrossedOfferSurvivesAnOfferWithoutReserve(t *testing.T) {
+	forEachCleanup351(t, func(f *persistentDeleteFixture, _ bool) {
+		f.hold(f.alice, f.usd(100), f.eur(100))
+		aliceOffer := f.place(OfferCreate(f.alice, f.usd(10), f.eur(10)))
+		f.env.Close()
+		jtx.RequireOwnerCount(f.t, f.env, f.alice, 3)
+
+		burn := 2*f.env.BaseFee() + 1
+		target := Reserve(f.env, 3) - 1
+		jtx.RequireTxSuccess(f.t, f.env.Submit(
+			payment.Pay(f.alice, f.gw, f.env.Balance(f.alice)-f.env.BaseFee()-burn-target).Build()))
+		f.env.NoopWithFee(f.alice, burn)
+		f.env.Close()
+		jtx.RequireBalance(f.t, f.env, f.alice, target)
+
+		result := f.claimed(OfferCreate(f.alice, f.eur(10), f.usd(10)).Build(), "tecINSUF_RESERVE_OFFER")
+		f.requireKept(result, aliceOffer)
+	})
+}
+
+func TestSelfCrossedOfferSurvivesAKilledOffer(t *testing.T) {
+	forEachCleanup351(t, func(f *persistentDeleteFixture, fix351 bool) {
+		f.hold(f.alice, f.usd(100), f.eur(100))
+		aliceOffer := f.place(OfferCreate(f.alice, f.usd(10), f.eur(10)))
+		bobOffer := f.placeUnfunded(f.bob)
+
+		result := f.claimed(OfferCreate(f.alice, f.eur(10), f.usd(10)).FillOrKill().Build(), "tecKILLED")
+		jtx.RequireDeletion(f.t, f.env, result, aliceOffer, !fix351)
+		f.requireDeleted(result, bobOffer)
+	})
+}
+
 func TestKilledOfferKeepsOffersItsOwnFillsUnfunded(t *testing.T) {
 	forEachCleanup351(t, func(f *persistentDeleteFixture, _ bool) {
 		f.hold(f.alice, f.usd(100), f.eur(0))
