@@ -260,7 +260,7 @@ func TestAutoDeleteAMM(t *testing.T) {
 	// Second block: AMM with maxDeletableAMMTrustLines*2 + 10 trust lines.
 	// After withdrawAll, AMMDelete must be called twice.
 	// Reference: rippled AMM_test.cpp testAutoDelete second block
-	t.Run("MultipleDeleteCalls", func(t *testing.T) {
+	multipleDeleteCalls := func(t *testing.T, fix351 bool) {
 		if testing.Short() {
 			t.Skip("Skipping: creates 1034 accounts (very slow)")
 		}
@@ -269,6 +269,7 @@ func TestAutoDeleteAMM(t *testing.T) {
 		const numAccounts = maxDeletable*2 + 10 // 1034
 
 		env := amm.NewAMMTestEnv(t)
+		env.SetFeature("fixCleanup3_5_1", fix351)
 		env.FundWithIOUs(30000, 0)
 		env.Close()
 
@@ -318,6 +319,13 @@ func TestAutoDeleteAMM(t *testing.T) {
 		deleteTx := amm.AMMDelete(env.Alice, xrpAsset, usdAsset).Build()
 		result = env.Submit(deleteTx)
 		amm.ExpectTER(t, result, ter.TecINCOMPLETE.String())
+		deletedLines := 0
+		for _, node := range result.Metadata.AffectedNodes {
+			if node.NodeType == "DeletedNode" && node.LedgerEntryType == "RippleState" {
+				deletedLines++
+			}
+		}
+		require.Equal(t, maxDeletable-1, deletedLines, "trust lines deleted by the first AMMDelete, which also visits the AMM entry")
 
 		// AMM should still exist
 		ammData = env.ReadAMMData(xrpAsset, usdAsset)
@@ -343,5 +351,7 @@ func TestAutoDeleteAMM(t *testing.T) {
 		deleteTx3 := amm.AMMDelete(env.Alice, xrpAsset, usdAsset).Build()
 		result = env.Submit(deleteTx3)
 		amm.ExpectTER(t, result, ter.TerNO_AMM.String())
-	})
+	}
+	t.Run("MultipleDeleteCalls", func(t *testing.T) { multipleDeleteCalls(t, false) })
+	t.Run("MultipleDeleteCallsWithCleanup351", func(t *testing.T) { multipleDeleteCalls(t, true) })
 }

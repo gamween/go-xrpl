@@ -182,6 +182,7 @@ func (c *CredentialAccept) Apply(ctx *tx.ApplyContext) ter.Result {
 		if result := DeleteSLE(ctx, credKeylet, cred); result != ter.TesSUCCESS {
 			return result
 		}
+		tx.MarkPersistent(ctx.View, credKeylet.Key)
 		return ter.TecEXPIRED
 	}
 

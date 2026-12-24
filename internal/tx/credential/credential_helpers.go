@@ -430,6 +430,8 @@ func removeExpired(ctx *tx.ApplyContext, credentialIDs []string, stopOnFailure b
 				if stopOnFailure {
 					return anyExpired, r
 				}
+			} else {
+				tx.MarkPersistent(ctx.View, credID)
 			}
 			anyExpired = true
 		}
