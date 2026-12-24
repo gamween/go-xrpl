@@ -191,17 +191,27 @@ func computeTheoreticalLoanState(rules Rules, periodicPayment, periodicRate N, p
 	}
 }
 
+// scheduledValueRounding rounds up only a loan that charges interest.
+func scheduledValueRounding(periodicRate N) state.RoundingMode {
+	if periodicRate.IsZero() {
+		return state.RoundToNearest
+	}
+	return state.RoundUpward
+}
+
+// scheduledValue is what paymentsRemaining periodic payments are worth at scale.
+func scheduledValue(asset Asset, periodicPayment, periodicRate N, paymentsRemaining uint32, scale int) N {
+	mode := scheduledValueRounding(periodicRate)
+	return roundToAsset(asset, periodicPayment.MulRounded(numULike(periodicPayment, paymentsRemaining), mode), scale, mode)
+}
+
 // ComputeLoanPropertiesRate derives a loan's properties from the periodic rate
 // (rippled computeLoanProperties, the Number-rate overload).
 func ComputeLoanPropertiesRate(rules Rules, asset Asset, principalOutstanding N, periodicRate N, paymentsRemaining uint32, managementFeeRate uint32, minimumScale int) LoanProperties {
 	periodicPayment := loanPeriodicPayment(rules, principalOutstanding, periodicRate, paymentsRemaining)
 
-	// Guard block: round the total value upward when interest is charged,
-	// to-nearest for a zero-rate loan. The scale is derived from that value.
-	guardMode := state.RoundUpward
-	if periodicRate.IsZero() {
-		guardMode = state.RoundToNearest
-	}
+	// The scale is derived from the rounded total value.
+	guardMode := scheduledValueRounding(periodicRate)
 	product := periodicPayment.MulRounded(numULike(periodicPayment, paymentsRemaining), guardMode)
 	loanScale := minimumScale
 	if e := product.AssetExponent(asset.Integral, guardMode); e > loanScale {
@@ -277,6 +287,37 @@ func computeOverpaymentComponents(rules Rules, asset Asset, loanScale int, overp
 	return newExtended(p, overpaymentFee, roundedInterest)
 }
 
+// computeScheduledPaymentComponents splits a regular payment so that the value left follows the schedule.
+func computeScheduledPaymentComponents(rules Rules, asset Asset, scale int, current LoanState, periodicPayment, roundedPeriodicPayment, periodicRate N, paymentRemaining uint32, managementFeeRate uint32) PaymentComponents {
+	zero := zeroLike(current.ValueOutstanding)
+	valueAfter := scheduledValue(asset, periodicPayment, periodicRate, paymentRemaining-1, scale)
+	value := minN(current.ValueOutstanding.Sub(valueAfter), roundedPeriodicPayment)
+	if !gtZero(value) {
+		value = minN(roundedPeriodicPayment, current.ValueOutstanding)
+	}
+	valueLeft := current.ValueOutstanding.Sub(value)
+
+	target := computeTheoreticalLoanState(rules, periodicPayment, periodicRate, paymentRemaining-1, managementFeeRate)
+	targetPrincipal := roundToAsset(asset, target.PrincipalOutstanding, scale, state.RoundUpward)
+	// A fee rounded up to all the value left would leave no principal for the last payment.
+	targetFee := roundToAsset(asset, target.ManagementFeeDue, scale, state.RoundUpward)
+	if targetFee.Cmp(valueLeft) >= 0 {
+		targetFee = roundToAsset(asset, target.ManagementFeeDue, scale, state.RoundDownward)
+	}
+	scheduledFee := clampN(current.ManagementFeeDue.Sub(targetFee), zero, minN(current.ManagementFeeDue, value))
+
+	// The floor keeps the interest left from going negative.
+	principalFloor := current.PrincipalOutstanding.Add(current.ManagementFeeDue.Sub(scheduledFee)).Sub(valueLeft)
+	principal := clampN(maxN(principalFloor, current.PrincipalOutstanding.Sub(targetPrincipal)), zero, current.PrincipalOutstanding)
+	fee := minN(scheduledFee, maxN(zero, value.Sub(principal)))
+
+	return PaymentComponents{
+		TrackedValueDelta:         value,
+		TrackedPrincipalDelta:     minN(principal, value.Sub(fee)),
+		TrackedManagementFeeDelta: fee,
+	}
+}
+
 // computePaymentComponents splits a scheduled periodic payment into principal,
 // interest, and management-fee components, correcting accumulated rounding
 // (rippled computePaymentComponents).
@@ -290,6 +331,11 @@ func computePaymentComponents(rules Rules, asset Asset, scale int, totalValueOut
 			TrackedManagementFeeDelta: managementFeeOutstanding,
 			SpecialCase:               SpecialFinal,
 		}
+	}
+
+	if rules.FixLendingProtocolV1_2 {
+		current := ConstructLoanState(totalValueOutstanding, principalOutstanding, managementFeeOutstanding)
+		return computeScheduledPaymentComponents(rules, asset, scale, current, periodicPayment, roundedPeriodicPayment, periodicRate, paymentRemaining, managementFeeRate)
 	}
 
 	trueTarget := computeTheoreticalLoanState(rules, periodicPayment, periodicRate, paymentRemaining-1, managementFeeRate)

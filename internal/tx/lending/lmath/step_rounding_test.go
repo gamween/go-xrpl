@@ -24,7 +24,6 @@ func TestTenthBipsOfValueRoundsEachStepDown(t *testing.T) {
 }
 
 func TestStepRoundingOfFeesAndCharges(t *testing.T) {
-	iou, mpt := Asset{Integral: false}, Asset{Integral: true}
 	interest := num(922500000010005, -5)
 	managementFee := func(value N, rate uint32, scale int) func(Rules) N {
 		return func(rules Rules) N { return computeManagementFee(rules, iou, value, rate, scale) }

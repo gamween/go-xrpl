@@ -46,10 +46,7 @@ func TestSoleHolderEmptiesVaultGrownByLateInterest(t *testing.T) {
 	clawback := func(f *vaultLoanFixture, holder *jtx.Account) tx.Transaction {
 		return vault.NewVaultClawback(f.issuer.Address, f.vaultID, holder.Address)
 	}
-	const (
-		higher, higherTotal = int64(8_999_999_999_999_943), "1367945630232107162"
-		lower, lowerTotal   = int64(8_999_999_999_999_930), "1367945630232105179"
-	)
+	const higher, lower = int64(8_999_999_999_999_977), int64(8_999_999_999_999_930)
 	for _, tc := range []struct {
 		name       string
 		deposit    int64
@@ -58,12 +55,12 @@ func TestSoleHolderEmptiesVaultGrownByLateInterest(t *testing.T) {
 		withoutFix bool
 		want       ter.Result
 	}{
-		{"withdraw", higher, higherTotal, withdraw, false, ter.TesSUCCESS},
-		{"clawback", higher, higherTotal, clawback, false, ter.TesSUCCESS},
-		{"clawback of a lower total", lower, lowerTotal, clawback, false, ter.TesSUCCESS},
-		{"withdraw without fixLendingProtocolV1_2", higher, higherTotal, withdraw, true, ter.TecINSUFFICIENT_FUNDS},
-		{"clawback without fixLendingProtocolV1_2", higher, higherTotal, clawback, true, ter.TecINTERNAL},
-		{"clawback of a lower total without fixLendingProtocolV1_2", lower, lowerTotal, clawback, true, ter.TecINVARIANT_FAILED},
+		{"withdraw", higher, "1367945630232112182", withdraw, false, ter.TesSUCCESS},
+		{"clawback", higher, "1367945630232112182", clawback, false, ter.TesSUCCESS},
+		{"clawback of a lower total", lower, "1367945630232105039", clawback, false, ter.TesSUCCESS},
+		{"withdraw without fixLendingProtocolV1_2", higher, "1367945630232112332", withdraw, true, ter.TecINSUFFICIENT_FUNDS},
+		{"clawback without fixLendingProtocolV1_2", higher, "1367945630232112332", clawback, true, ter.TecINTERNAL},
+		{"clawback of a lower total without fixLendingProtocolV1_2", lower, "1367945630232105179", clawback, true, ter.TecINVARIANT_FAILED},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const installments, twoYears = uint32(150), uint32(2 * 365 * 24 * 60 * 60)
