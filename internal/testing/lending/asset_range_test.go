@@ -115,6 +115,12 @@ func (f *rangeFixture) setLendingFix(t *testing.T, fix bool, version uint8) {
 	require.EqualValues(t, version, got)
 }
 
+func forEachLendingFix(t *testing.T, name string, withoutFix ter.Result, run func(t *testing.T, fix bool, want ter.Result)) {
+	t.Helper()
+	t.Run(name+"/"+lendingFixName(false), func(t *testing.T) { run(t, false, withoutFix) })
+	t.Run(name+"/"+lendingFixName(true), func(t *testing.T) { run(t, true, ter.TecLIMIT_EXCEEDED) })
+}
+
 func requireRefused(t *testing.T, result jtx.TxResult, want ter.Result) {
 	t.Helper()
 	require.Equal(t, want.String(), result.Code)
@@ -136,7 +142,7 @@ func TestLoanSetAboveXRPRangeOnLegacyVault(t *testing.T) {
 		{name: "debt total", principal: "1700000000000000"},
 		{name: "minimum cover", principal: "1700000000000000", fullCover: true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		forEachLendingFix(t, tc.name, ter.TefEXCEPTION, func(t *testing.T, fix bool, want ter.Result) {
 			f := newXRPRangeBroker(t, vaultVersionLegacy, 6_000_000_000_000_000, func(set *lending.LoanBrokerSet) {
 				if rate := uint32(100_000); tc.fullCover {
 					set.CoverRateMinimum, set.CoverRateLiquidation = &rate, &rate
@@ -146,12 +152,11 @@ func TestLoanSetAboveXRPRangeOnLegacyVault(t *testing.T) {
 				jtx.RequireTxSuccess(t, f.env.Submit(lending.NewLoanBrokerCoverDeposit(
 					f.owner.Address, f.brokerID, tx.NewXRPAmount(50_000_000_000_000_000))))
 			}
+			f.setLendingFix(t, fix, vaultVersionLegacy)
 			jtx.RequireTxSuccess(t, f.submitLoan(t, "1600000000000000", withLongFullRateInterest))
 			vaultBefore, brokerBefore := decodeLendingEntry(t, f.env, f.vaultKey), decodeLendingEntry(t, f.env, f.brokerKey)
 
-			result := f.submitLoan(t, tc.principal, withLongFullRateInterest)
-			require.Equal(t, ter.TefEXCEPTION.String(), result.Code)
-			require.False(t, result.Applied)
+			requireRefused(t, f.submitLoan(t, tc.principal, withLongFullRateInterest), want)
 			require.Equal(t, vaultBefore, decodeLendingEntry(t, f.env, f.vaultKey))
 			require.Equal(t, brokerBefore, decodeLendingEntry(t, f.env, f.brokerKey))
 		})
@@ -178,11 +183,12 @@ func TestLoanSetTotalValueAboveXRPRange(t *testing.T) {
 		{"cash basis", vault.VaultVersionCashBasis},
 		{"fixed precision", vault.VaultVersionFixedPrecision},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		forEachLendingFix(t, tc.name, ter.TefEXCEPTION, func(t *testing.T, fix bool, want ter.Result) {
 			f := newXRPRangeBroker(t, tc.version, 3_300_000_000_000_000)
-			result := f.submitLoan(t, "3300000000000000", withLongFullRateInterest)
-			require.Equal(t, ter.TefEXCEPTION.String(), result.Code)
-			require.False(t, result.Applied)
+			f.setLendingFix(t, fix, tc.version)
+			before := decodeLendingEntry(t, f.env, f.vaultKey)
+			requireRefused(t, f.submitLoan(t, "3300000000000000", withLongFullRateInterest), want)
+			require.Equal(t, before, decodeLendingEntry(t, f.env, f.vaultKey))
 		})
 	}
 }
