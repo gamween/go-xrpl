@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/LeJamon/go-xrpl/internal/ledger/state"
 	jtx "github.com/LeJamon/go-xrpl/internal/testing"
 	"github.com/LeJamon/go-xrpl/internal/testing/accountset"
 	"github.com/LeJamon/go-xrpl/internal/tx"
@@ -19,6 +20,7 @@ type fixedIOUFixture struct {
 	issuer, owner, depositor, borrower *jtx.Account
 	vaultID, brokerID                  string
 	vaultKey, brokerKey                keylet.Keylet
+	redemption                         uint32
 }
 
 func lendingFixName(fix bool) string {
@@ -57,11 +59,11 @@ func newFixedIOUFixture(t *testing.T, fix bool, depositMantissa int64, depositEx
 
 	sequence := env.Seq(f.owner)
 	scale, kind, subscription := uint8(10), vault.VaultKindClosedEnded, env.NowRipple()+200
-	redemption := subscription + 5_000
+	f.redemption = subscription + 5_000
 	create := vault.NewVaultCreate(f.owner.Address, tx.Asset{Currency: "USD", Issuer: f.issuer.Address})
 	create.Common.Fee = reserveIncrement
 	create.Scale, create.VaultKind = &scale, &kind
-	create.SubscriptionDate, create.RedemptionDate = &subscription, &redemption
+	create.SubscriptionDate, create.RedemptionDate = &subscription, &f.redemption
 	jtx.RequireTxSuccess(t, env.Submit(create))
 	f.vaultID, f.vaultKey = vaultID(f.owner, sequence), keylet.Vault(f.owner.AccountID(), sequence)
 	jtx.RequireTxSuccess(t, env.Submit(vault.NewVaultDeposit(f.depositor.Address, f.vaultID, deposit)))
@@ -129,5 +131,48 @@ func TestLoanDefaultFixedPrecisionTakesNoCoverJustUnderPowerOfTen(t *testing.T) 
 	assertLendingField(t, "LoanBroker", decodeLendingEntry(t, f.env, f.brokerKey), "CoverAvailable", "50")
 	if got := decodeLendingEntry(t, f.env, f.vaultKey)["AssetsAvailable"]; got != "999999.9999999999" {
 		t.Fatalf("AssetsAvailable = %v, want 999999.9999999999", got)
+	}
+}
+
+func TestVaultDebitFixedPrecisionWithCoarserAssetsTotal(t *testing.T) {
+	for _, fix := range []bool{false, true} {
+		for _, kind := range []string{"withdraw", "clawback"} {
+			for _, tc := range []struct {
+				name     string
+				mantissa int64
+				exponent int
+			}{
+				{"onto a finer total scale", 300_000, 0},
+				{"below the total scale", 3, -10},
+				{"with a digit below the total scale", 1_230_000_000_007, -10},
+			} {
+				t.Run(lendingFixName(fix)+"/"+kind+"/"+tc.name, func(t *testing.T) {
+					f := newFixedIOUFixture(t, fix, 8000000000000003, -10, 0)
+					paid := f.lend(t, "400000", 1)
+					f.lend(t, "400000", 2)
+					f.payInFull(t, paid)
+					before := decodeLendingEntry(t, f.env, f.vaultKey)
+					assertLendingField(t, "Vault", before, "AssetsAvailable", "800000.0000000003")
+					assertLendingField(t, "Vault", before, "AssetsTotal", "1200000")
+					f.env.CloseToParentCloseTime(f.redemption + 1)
+
+					amount := f.usd(tc.mantissa, tc.exponent)
+					var debit tx.Transaction = vault.NewVaultWithdraw(f.depositor.Address, f.vaultID, amount)
+					if kind == "clawback" {
+						clawback := vault.NewVaultClawback(f.issuer.Address, f.vaultID, f.depositor.Address)
+						clawback.Amount = &amount
+						debit = clawback
+					}
+					jtx.RequireTxSuccess(t, f.env.Submit(debit))
+
+					after := decodeLendingEntry(t, f.env, f.vaultKey)
+					paidOut := matrixNumber(t, before, "AssetsAvailable").Sub(matrixNumber(t, after, "AssetsAvailable"))
+					requested := state.NewXRPLNumberScaled(tc.mantissa, tc.exponent, state.MantissaScaleLarge, state.RoundToNearest)
+					if paidOut.Signum() <= 0 || paidOut.Cmp(requested) > 0 {
+						t.Fatalf("AssetsAvailable fell by %s, want more than zero and at most %s", paidOut, requested)
+					}
+				})
+			}
+		}
 	}
 }

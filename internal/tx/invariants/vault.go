@@ -812,7 +812,7 @@ func (c *vvChecker) reconcileDepositAssets(beforeVault, afterVault vvVault, vaul
 	if vaultDeltaAssets.Cmp(txAmount) > 0 {
 		return "deposit must not change vault balance by more than deposited amount"
 	}
-	if vaultDeltaAssets.Signum() <= 0 {
+	if signCheckDelta(afterVault, vaultDeltaAssets, maybeVaultDeltaAssets.delta).Signum() <= 0 {
 		return "deposit must increase vault balance"
 	}
 
@@ -838,23 +838,7 @@ func (c *vvChecker) reconcileDepositAssets(beforeVault, afterVault vvVault, vaul
 		}
 	}
 
-	assetTotalDelta := vaultAsset.round(afterVault.assetsTotal.Sub(beforeVault.assetsTotal), minScale)
-	addsUp := assetTotalDelta.Cmp(vaultDeltaAssets) == 0
-	if c.rules != nil && c.fixCleanup3_4_0Enabled() {
-		addsUp = c.agreesWithinOneUnit(assetTotalDelta, vaultDeltaAssets, vaultAsset, minScale)
-	}
-	if !addsUp {
-		return "deposit and assets outstanding must add up"
-	}
-	assetAvailableDelta := vaultAsset.round(afterVault.assetsAvailable.Sub(beforeVault.assetsAvailable), minScale)
-	addsUp = assetAvailableDelta.Cmp(vaultDeltaAssets) == 0
-	if c.rules != nil && c.fixCleanup3_4_0Enabled() {
-		addsUp = c.agreesWithinOneUnit(assetAvailableDelta, vaultDeltaAssets, vaultAsset, minScale)
-	}
-	if !addsUp {
-		return "deposit and assets available must add up"
-	}
-	return ""
+	return c.checkTotalsAddUp(beforeVault, afterVault, vaultAsset, minScale, vaultDeltaAssets, maybeVaultDeltaAssets.delta, "deposit")
 }
 
 func (c *vvChecker) finalizeWithdraw(afterVault vvVault) string {
@@ -915,7 +899,7 @@ func (c *vvChecker) reconcileWithdrawAssets(beforeVault, afterVault vvVault, vau
 	minScale := c.vaultMinScale(vaultAsset, afterVault, maybeVaultDeltaAssets, totalDelta, availableDelta)
 
 	vaultPseudoDeltaAssets := vaultAsset.round(maybeVaultDeltaAssets.delta, minScale)
-	if !zeroDeltaIsLegitimate && vaultPseudoDeltaAssets.Signum() >= 0 {
+	if !zeroDeltaIsLegitimate && signCheckDelta(afterVault, vaultPseudoDeltaAssets, maybeVaultDeltaAssets.delta).Signum() >= 0 {
 		return "withdrawal must decrease vault balance"
 	}
 
@@ -980,23 +964,7 @@ func (c *vvChecker) reconcileWithdrawAssets(beforeVault, afterVault vvVault, vau
 		}
 	}
 
-	assetTotalDelta := vaultAsset.round(afterVault.assetsTotal.Sub(beforeVault.assetsTotal), minScale)
-	addsUp := assetTotalDelta.Cmp(vaultPseudoDeltaAssets) == 0
-	if c.rules != nil && c.fixCleanup3_4_0Enabled() {
-		addsUp = c.agreesWithinOneUnit(assetTotalDelta, vaultPseudoDeltaAssets, vaultAsset, minScale)
-	}
-	if !addsUp {
-		return "withdrawal and assets outstanding must add up"
-	}
-	assetAvailableDelta := vaultAsset.round(afterVault.assetsAvailable.Sub(beforeVault.assetsAvailable), minScale)
-	addsUp = assetAvailableDelta.Cmp(vaultPseudoDeltaAssets) == 0
-	if c.rules != nil && c.fixCleanup3_4_0Enabled() {
-		addsUp = c.agreesWithinOneUnit(assetAvailableDelta, vaultPseudoDeltaAssets, vaultAsset, minScale)
-	}
-	if !addsUp {
-		return "withdrawal and assets available must add up"
-	}
-	return ""
+	return c.checkTotalsAddUp(beforeVault, afterVault, vaultAsset, minScale, vaultPseudoDeltaAssets, maybeVaultDeltaAssets.delta, "withdrawal")
 }
 
 func (c *vvChecker) finalizeClawback(afterVault vvVault, beforeShares *vvShares) string {
@@ -1041,27 +1009,46 @@ func (c *vvChecker) reconcileClawbackAssets(beforeVault, afterVault vvVault, vau
 		availableDelta := vaultAsset.makeDelta(beforeVault.assetsAvailable, afterVault.assetsAvailable)
 		minScale := c.vaultMinScale(vaultAsset, afterVault, maybeVaultDeltaAssets, totalDelta, availableDelta)
 		vaultDeltaAssets := vaultAsset.round(maybeVaultDeltaAssets.delta, minScale)
-		if vaultDeltaAssets.Signum() >= 0 {
+		if signCheckDelta(afterVault, vaultDeltaAssets, maybeVaultDeltaAssets.delta).Signum() >= 0 {
 			return "clawback must decrease vault balance"
 		}
-		assetsTotalDelta := vaultAsset.round(afterVault.assetsTotal.Sub(beforeVault.assetsTotal), minScale)
-		addsUp := assetsTotalDelta.Cmp(vaultDeltaAssets) == 0
-		if c.rules != nil && c.fixCleanup3_4_0Enabled() {
-			addsUp = c.agreesWithinOneUnit(assetsTotalDelta, vaultDeltaAssets, vaultAsset, minScale)
-		}
-		if !addsUp {
-			return "clawback and assets outstanding must add up"
-		}
-		assetAvailableDelta := vaultAsset.round(afterVault.assetsAvailable.Sub(beforeVault.assetsAvailable), minScale)
-		addsUp = assetAvailableDelta.Cmp(vaultDeltaAssets) == 0
-		if c.rules != nil && c.fixCleanup3_4_0Enabled() {
-			addsUp = c.agreesWithinOneUnit(assetAvailableDelta, vaultDeltaAssets, vaultAsset, minScale)
-		}
-		if !addsUp {
-			return "clawback and assets available must add up"
-		}
-	} else if !beforeVault.holdsNoAssets() {
+		return c.checkTotalsAddUp(beforeVault, afterVault, vaultAsset, minScale, vaultDeltaAssets, maybeVaultDeltaAssets.delta, "clawback")
+	}
+	if !beforeVault.holdsNoAssets() {
 		return "clawback must change vault balance"
+	}
+	return ""
+}
+
+// signCheckDelta keeps the exact delta on FixedPrecision, where the AssetsTotal scale can round it to zero.
+func signCheckDelta(afterVault vvVault, rounded, exact state.XRPLNumber) state.XRPLNumber {
+	if afterVault.leVersion == vault.VaultVersionFixedPrecision {
+		return exact
+	}
+	return rounded
+}
+
+// checkTotalsAddUp skips AssetsTotal on FixedPrecision, which floors it on its own scale every time.
+func (c *vvChecker) checkTotalsAddUp(beforeVault, afterVault vvVault, vaultAsset vvAsset, minScale int, roundedDelta, exactDelta state.XRPLNumber, verb string) string {
+	availableDelta := afterVault.assetsAvailable.Sub(beforeVault.assetsAvailable)
+	if afterVault.leVersion == vault.VaultVersionFixedPrecision {
+		if availableDelta.Cmp(exactDelta) != 0 {
+			return verb + " and assets available must add up"
+		}
+		return ""
+	}
+	addsUp := func(delta state.XRPLNumber) bool {
+		rounded := vaultAsset.round(delta, minScale)
+		if c.rules != nil && c.fixCleanup3_4_0Enabled() {
+			return c.agreesWithinOneUnit(rounded, roundedDelta, vaultAsset, minScale)
+		}
+		return rounded.Cmp(roundedDelta) == 0
+	}
+	if !addsUp(afterVault.assetsTotal.Sub(beforeVault.assetsTotal)) {
+		return verb + " and assets outstanding must add up"
+	}
+	if !addsUp(availableDelta) {
+		return verb + " and assets available must add up"
 	}
 	return ""
 }
