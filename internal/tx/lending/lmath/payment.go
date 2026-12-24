@@ -212,12 +212,15 @@ func ComputeLoanPropertiesRate(rules Rules, asset Asset, principalOutstanding N,
 
 	// The scale is derived from the rounded total value.
 	guardMode := scheduledValueRounding(periodicRate)
-	product := periodicPayment.MulRounded(numULike(periodicPayment, paymentsRemaining), guardMode)
+	unrounded := principalOutstanding
+	if !rules.FixLendingProtocolV1_2 || !periodicRate.IsZero() {
+		unrounded = periodicPayment.MulRounded(numULike(periodicPayment, paymentsRemaining), guardMode)
+	}
 	loanScale := minimumScale
-	if e := product.AssetExponent(asset.Integral, guardMode); e > loanScale {
+	if e := unrounded.AssetExponent(asset.Integral, guardMode); e > loanScale {
 		loanScale = e
 	}
-	totalValueOutstanding := roundToAsset(asset, product, loanScale, guardMode)
+	totalValueOutstanding := roundToAsset(asset, unrounded, loanScale, guardMode)
 
 	roundedPrincipal := roundToAssetNearest(asset, principalOutstanding, loanScale)
 	totalInterest := totalValueOutstanding.Sub(roundedPrincipal)

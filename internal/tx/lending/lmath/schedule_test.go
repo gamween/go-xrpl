@@ -170,6 +170,14 @@ func dustLoans(random *rand.Rand, count int) []loanTerms {
 	return loans
 }
 
+func randomPrincipals(random *rand.Rand, count int) []loanTerms {
+	loans := make([]loanTerms, count)
+	for i := range loans {
+		loans[i] = loanTerms{asset: mpt, principal: num(1+random.Int64()>>random.IntN(63), 0)}
+	}
+	return loans
+}
+
 func TestEveryInstalmentOfAnAcceptedLoanIsValid(t *testing.T) {
 	random := rand.New(rand.NewPCG(20_260_911, 1))
 	loans := append([]loanTerms{
@@ -366,5 +374,49 @@ func TestInstalmentIsNotBelowThePeriodicPaymentRoundedDown(t *testing.T) {
 			terms.pay(t, tc.rules, loan, terms.instalment(loan), PaymentRegular)
 			eq(t, "second instalment", before.Sub(loan.TotalValueOutstanding), tc.want)
 		})
+	}
+}
+
+func TestZeroRateLoanIsWorthItsPrincipal(t *testing.T) {
+	xrp := Asset{Integral: true, Native: true}
+	loans := append([]loanTerms{
+		{asset: mpt, principal: num(907_570_483_007_799_151, 0)},
+		{asset: mpt, principal: num(3_540_366_499_464_081_913, 0)},
+		{asset: mpt, principal: num(1, 0)},
+		{asset: mpt, principal: num(10, 0)},
+		{asset: mpt, principal: num(999_999_999_999_999_999, 0)},
+		{asset: mpt, principal: num(1_000_000_000_000_000_000, 0)},
+		{asset: mpt, principal: num(1_000_000_000_000_000_001, 0)},
+		{asset: mpt, principal: num(9_223_372_036_854_775_800, 0)},
+		{asset: mpt, principal: num(9_223_372_036_854_775_806, 0)},
+		{asset: mpt, principal: num(9_223_372_036_854_775_807, 0)},
+		{asset: xrp, principal: num(1, 0)},
+		{asset: xrp, principal: num(99_999_999_999_999_999, 0)},
+		{asset: xrp, principal: num(100_000_000_000_000_000, 0)},
+		{asset: iou, principal: num(1, -6), scale: -6},
+		{asset: iou, principal: num(9_999_999_999_999_999, -6), scale: -6},
+		{asset: iou, principal: num(1_000_000_000_000_001, -6), scale: -6},
+		{asset: iou, principal: num(9_999_999_999_999_999, 80), scale: -6},
+	}, randomPrincipals(rand.New(rand.NewPCG(20_260_911, 2)), 200)...)
+
+	accepted := 0
+	for _, terms := range loans {
+		terms.interval, terms.feeRate = 60, 1_000
+		for _, payments := range []uint32{1, 2, 3, 7, 30, 97, 1_000, 1_500} {
+			terms.payments = payments
+			loan, result := terms.tryOpen(withV12)
+			switch result {
+			case ter.TesSUCCESS:
+				requireOwed(t, loan, terms.principal, terms.principal, num(0, 0))
+				requireValidSchedule(t, terms, loan)
+				accepted++
+			case ter.TecPRECISION_LOSS:
+			default:
+				t.Fatalf("%s: got %s, want tesSUCCESS or tecPRECISION_LOSS", terms, result)
+			}
+		}
+	}
+	if refused := len(loans)*8 - accepted; accepted <= refused {
+		t.Fatalf("accepted %d loans and refused %d", accepted, refused)
 	}
 }

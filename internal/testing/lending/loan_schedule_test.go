@@ -31,7 +31,7 @@ func (f *rangeFixture) pay(t *testing.T, loan keylet.Keylet, drops int64, flags 
 	f.env.Close()
 }
 
-func requireLoanOwes(t *testing.T, env *jtx.TestEnv, loan keylet.Keylet, value, principal, fee string) {
+func requireLoanOwes(t *testing.T, env *jtx.TestEnv, loan keylet.Keylet, value, principal string, fee any) {
 	t.Helper()
 	fields := decodeLendingEntry(t, env, loan)
 	assertLendingField(t, "Loan", fields, "TotalValueOutstanding", value)

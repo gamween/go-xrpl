@@ -1,6 +1,7 @@
 package lending_test
 
 import (
+	"cmp"
 	"encoding/hex"
 	"strconv"
 	"strings"
@@ -30,6 +31,7 @@ type vaultLoanScenario struct {
 	vaultFlags           uint32
 	withoutFix           bool
 	ownerHolds           bool
+	investment           uint32
 	terms                func(*lending.LoanSet)
 }
 
@@ -101,7 +103,7 @@ func newVaultBrokerFixture(t *testing.T, s vaultLoanScenario) *vaultLoanFixture 
 
 func (f *vaultLoanFixture) openVault(s vaultLoanScenario) {
 	f.t.Helper()
-	f.createVault(s.version, s.vaultFlags)
+	f.createVault(s)
 	setVaultLoanRules(f.env, map[string]bool{"fixLendingProtocolV1_2": !s.withoutFix})
 	for i, holder := range f.holders {
 		f.fund(holder, s.deposits[i])
@@ -169,21 +171,21 @@ func (f *vaultLoanFixture) amount(mantissa int64, exponent int) tx.Amount {
 	}
 }
 
-func (f *vaultLoanFixture) createVault(version uint8, flags uint32) {
+func (f *vaultLoanFixture) createVault(s vaultLoanScenario) {
 	f.t.Helper()
 	sequence := f.env.Seq(f.owner)
 	create := vault.NewVaultCreate(f.owner.Address, f.asset)
 	create.Common.Fee = reserveIncrement
-	create.Common.Flags = &flags
-	if version != 0 {
+	create.Common.Flags = &s.vaultFlags
+	if s.version != 0 {
 		kind := vault.VaultKindClosedEnded
 		f.subscription = f.env.NowRipple() + 60
-		f.redemption = f.subscription + 1_000_000
+		f.redemption = f.subscription + cmp.Or(s.investment, 1_000_000)
 		create.VaultKind, create.SubscriptionDate, create.RedemptionDate = &kind, &f.subscription, &f.redemption
 	}
 	jtx.RequireTxSuccess(f.t, f.env.Submit(create))
 	f.vaultID, f.vaultKey = vaultID(f.owner, sequence), keylet.Vault(f.owner.AccountID(), sequence)
-	require.Equal(f.t, version, f.vault().LEVersion)
+	require.Equal(f.t, s.version, f.vault().LEVersion)
 }
 
 func (f *vaultLoanFixture) createBroker(s vaultLoanScenario) {
@@ -200,6 +202,13 @@ func (f *vaultLoanFixture) createBroker(s vaultLoanScenario) {
 
 func (f *vaultLoanFixture) openLoan(borrower *jtx.Account, principal int64, terms func(*lending.LoanSet)) jtx.TxResult {
 	f.t.Helper()
+	result := f.submitLoan(borrower, principal, terms)
+	jtx.RequireTxSuccess(f.t, result)
+	return result
+}
+
+func (f *vaultLoanFixture) submitLoan(borrower *jtx.Account, principal int64, terms func(*lending.LoanSet)) jtx.TxResult {
+	f.t.Helper()
 	sequence, ok := decodeLendingEntry(f.t, f.env, f.brokerKey)["LoanSequence"].(uint32)
 	require.True(f.t, ok)
 	interval, payments, grace := uint32(120), uint32(1), vaultLoanGrace
@@ -209,10 +218,8 @@ func (f *vaultLoanFixture) openLoan(borrower *jtx.Account, principal int64, term
 	if terms != nil {
 		terms(loan)
 	}
-	result := submitCounterSignedLoanSet(f.t, f.env, borrower, f.owner, loan)
-	jtx.RequireTxSuccess(f.t, result)
 	f.loanKey = keylet.Loan(f.brokerKey.Key, sequence)
-	return result
+	return submitCounterSignedLoanSet(f.t, f.env, borrower, f.owner, loan)
 }
 
 func (f *vaultLoanFixture) defaultLoan() {
