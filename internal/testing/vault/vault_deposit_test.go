@@ -8,8 +8,10 @@ import (
 	jtx "github.com/LeJamon/go-xrpl/internal/testing"
 	"github.com/LeJamon/go-xrpl/internal/testing/accountset"
 	credentialtest "github.com/LeJamon/go-xrpl/internal/testing/credential"
+	mpttest "github.com/LeJamon/go-xrpl/internal/testing/mpt"
 	permissioneddomaintest "github.com/LeJamon/go-xrpl/internal/testing/permissioneddomain"
 	"github.com/LeJamon/go-xrpl/internal/tx"
+	"github.com/LeJamon/go-xrpl/internal/tx/ter"
 	"github.com/LeJamon/go-xrpl/internal/tx/vault"
 	"github.com/LeJamon/go-xrpl/keylet"
 	"github.com/LeJamon/go-xrpl/ledger/entry"
@@ -257,4 +259,37 @@ func TestVaultDeposit_ExpiredCleanupReplaysOnlyErasedCredentials(t *testing.T) {
 	corruptIssuerDirectoryAfter, err := env.LedgerEntry(keylet.OwnerDir(corruptIssuer.ID))
 	require.NoError(t, err)
 	require.Equal(t, corruptIssuerDirectoryBefore, corruptIssuerDirectoryAfter)
+}
+
+func TestVaultDepositStopsAtOpenLimit(t *testing.T) {
+	const openLimit = 9_000_000_000_000_000
+	for _, tc := range []struct {
+		name       string
+		amendments map[string]bool
+	}{
+		{"with fixLendingProtocolV1_2", fixedPrecisionByFix},
+		{"without fixLendingProtocolV1_2", fixedPrecisionByFeature},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newVaultEnvWith(t, tc.amendments)
+			issuer, owner := jtx.NewAccount("issuer"), jtx.NewAccount("owner")
+			env.Fund(issuer, owner)
+			token := mpttest.NewMPTTester(t, env, issuer, mpttest.MPTInit{Holders: []*jtx.Account{owner}})
+			token.Create(mpttest.CreateOpts{Flags: mpttest.TfMPTCanTransfer})
+			token.Authorize(mpttest.AuthorizeOpts{Account: owner})
+			token.Pay(issuer, owner, openLimit+1)
+
+			key := keylet.Vault(owner.AccountID(), env.Seq(owner))
+			create := vault.NewVaultCreate(owner.Address, tx.Asset{MPTIssuanceID: token.IssuanceID()})
+			create.Common.Fee = createFee
+			jtx.RequireTxSuccess(t, env.Submit(create))
+			requireVaultVersion(t, env, key, vault.VaultVersionFixedPrecision)
+			jtx.RequireTxSuccess(t, env.Submit(vault.NewVaultDeposit(owner.Address, vaultIDFromKey(key), token.MPTAmount(openLimit))))
+			before := readVaultEntry(t, env, key)
+
+			result := env.Submit(vault.NewVaultDeposit(owner.Address, vaultIDFromKey(key), token.MPTAmount(1)))
+			jtx.RequireTxClaimed(t, result, ter.TecLIMIT_EXCEEDED.String())
+			require.Equal(t, before, readVaultEntry(t, env, key))
+		})
+	}
 }

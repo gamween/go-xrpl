@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"bytes"
 	"encoding/hex"
 	"testing"
 
@@ -546,6 +547,140 @@ func TestCreditToPosteriorScale(t *testing.T) {
 			got := CreditToPosteriorScale(v, mustVaultNumber(tc.reference, rules), mustVaultNumber(tc.raw, rules), tc.mode, rules)
 			if want := mustVaultNumber(tc.want, rules); got.Cmp(want) != 0 {
 				t.Fatalf("CreditToPosteriorScale() = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+func TestCheckOptionalVaultInflowAtOpenLimit(t *testing.T) {
+	rules := precisionRules(true)
+	xrp := tx.Asset{Currency: "XRP"}
+	mpt := tx.Asset{MPTIssuanceID: "000000010000000000000000000000000000000000000001"}
+	iou := tx.Asset{Currency: "USD", Issuer: "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"}
+	for _, tc := range []struct {
+		name      string
+		asset     tx.Asset
+		version   uint8
+		scale     uint8
+		available string
+		yield     string
+		inflow    string
+		want      ter.Result
+	}{
+		{"IOU full, no inflow", iou, VaultVersionFixedPrecision, 10, "9e5", "", "0", ter.TesSUCCESS},
+		{"IOU full, one unit", iou, VaultVersionFixedPrecision, 10, "9e5", "", "1e-10", ter.TecLIMIT_EXCEEDED},
+		{"XRP full, no inflow", xrp, VaultVersionFixedPrecision, 0, "9e15", "", "0", ter.TesSUCCESS},
+		{"XRP full, one drop", xrp, VaultVersionFixedPrecision, 0, "9e15", "", "1", ter.TecLIMIT_EXCEEDED},
+		{"MPT up to the limit", mpt, VaultVersionFixedPrecision, 0, "8999999999999999", "", "1", ter.TesSUCCESS},
+		{"MPT full, one unit", mpt, VaultVersionFixedPrecision, 0, "9e15", "", "1", ter.TecLIMIT_EXCEEDED},
+		{"IOU onto a coarser grid", iou, VaultVersionFixedPrecision, 6, "9999999999999999e-6", "", "21e-6", ter.TecLIMIT_EXCEEDED},
+		{"IOU up to the limit", iou, VaultVersionFixedPrecision, 6, "8999999999", "", "1", ter.TesSUCCESS},
+		{"IOU past the limit with yield", iou, VaultVersionFixedPrecision, 6, "8999999999", "1", "1", ter.TecLIMIT_EXCEEDED},
+		{"cash basis", iou, VaultVersionCashBasis, 10, "10e5", "", "1e-10", ter.TesSUCCESS},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := &VaultLending{
+				VaultInfo:       VaultInfo{Asset: tc.asset},
+				LEVersion:       tc.version,
+				Scale:           tc.scale,
+				AssetsTotal:     tc.available,
+				AssetsAvailable: tc.available,
+				YieldUnrealized: tc.yield,
+			}
+			if got := CheckOptionalVaultInflow(v, mustVaultNumber(tc.inflow, rules), rules); got != tc.want {
+				t.Fatalf("CheckOptionalVaultInflow() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckOptionalVaultInflowAboveAssetRange(t *testing.T) {
+	rules := precisionRules(true)
+	xrp := tx.Asset{Currency: "XRP"}
+	mpt := tx.Asset{MPTIssuanceID: "000000010000000000000000000000000000000000000001"}
+	const mptToMaximum = 8_872_036_854_775_807
+	for _, tc := range []struct {
+		name      string
+		asset     tx.Asset
+		available string
+		inflows   []int64
+	}{
+		{"XRP", xrp, "95e15", []int64{500_000_000_000_000, 500_000_000_000_001, 1_000_000_000_000_000}},
+		{"MPT", mpt, "921e16", []int64{
+			mptToMaximum - 1, mptToMaximum, mptToMaximum + 1, mptToMaximum + 2, mptToMaximum + 5, mptToMaximum + 10,
+			10_000_000_000_000_000,
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := &VaultLending{
+				VaultInfo:       VaultInfo{Asset: tc.asset},
+				LEVersion:       VaultVersionFixedPrecision,
+				AssetsAvailable: tc.available,
+				AssetsDeployed:  "45e14",
+			}
+			for _, inflow := range tc.inflows {
+				amount := state.NewXRPLNumberScaled(inflow, 0, vaultNumberScale(rules), state.RoundToNearest)
+				if got := CheckOptionalVaultInflow(v, amount, rules); got != ter.TecLIMIT_EXCEEDED {
+					t.Errorf("CheckOptionalVaultInflow(%d) = %v, want tecLIMIT_EXCEEDED", inflow, got)
+				}
+			}
+		})
+	}
+}
+
+func TestUpdateVaultFixedBalancesAtAssetRange(t *testing.T) {
+	rules := precisionRules(true)
+	xrp := tx.Asset{Currency: "XRP"}
+	const (
+		xrpToMaximum = 1_500_000_000_000_000
+		mptToMaximum = 8_872_036_854_775_807
+	)
+	for _, tc := range []struct {
+		name      string
+		mpt       bool
+		available string
+		inflow    int64
+		total     string
+		want      ter.Result
+	}{
+		{"XRP at the maximum", false, "94e15", xrpToMaximum, "100000000000000000", ter.TesSUCCESS},
+		{"XRP above the maximum", false, "94e15", xrpToMaximum + 1, "", ter.TecLIMIT_EXCEEDED},
+		{"XRP far above the maximum", false, "95e15", 1_000_000_000_000_000, "", ter.TecLIMIT_EXCEEDED},
+		{"MPT at the maximum", true, "921e16", mptToMaximum, "9223372036854775807", ter.TesSUCCESS},
+		{"MPT above the maximum", true, "921e16", mptToMaximum + 10, "", ter.TecLIMIT_EXCEEDED},
+		{"MPT far above the maximum", true, "921e16", 10_000_000_000_000_000, "", ter.TecLIMIT_EXCEEDED},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vd := &vaultData{
+				Owner: [20]byte{1}, Account: [20]byte{2}, LEVersion: VaultVersionFixedPrecision,
+				Asset: xrp, AssetIsMPT: tc.mpt, AssetMPTID: keylet.MakeMPTID(1, [20]byte{3}),
+				AssetsAvailable: tc.available, AssetsDeployed: "45e14",
+			}
+			before, err := serializeVaultForRules(vd, rules)
+			if err != nil {
+				t.Fatal(err)
+			}
+			view, key := newMPTArmsView(), keylet.VaultByID([32]byte{4})
+			view.data[key.Key] = before
+			zero := zeroNumberForRules(rules)
+			cash := state.NewXRPLNumberScaled(tc.inflow, 0, vaultNumberScale(rules), state.RoundToNearest)
+
+			got := UpdateVaultFixedBalances(buildArmsCtx(t, view, [20]byte{1}, rules), key, cash, zero, zero, zero)
+			if got != tc.want {
+				t.Fatalf("UpdateVaultFixedBalances() = %v, want %v", got, tc.want)
+			}
+			if got != ter.TesSUCCESS {
+				if !bytes.Equal(view.data[key.Key], before) {
+					t.Fatal("a refused change was written")
+				}
+				return
+			}
+			after, err := readVault(view, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if total := mustVaultNumber(after.AssetsTotal, rules); total.Cmp(mustVaultNumber(tc.total, rules)) != 0 {
+				t.Fatalf("AssetsTotal = %s, want %s", total, tc.total)
 			}
 		})
 	}

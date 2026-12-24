@@ -389,6 +389,9 @@ func (v *VaultDeposit) Apply(ctx *tx.ApplyContext) ter.Result {
 	newTotal := assetsTotalN.Add(assetsDepositedN)
 	availN, _ := vaultNumberForRules(vd.AssetsAvailable, rules)
 	if !vinfo.FixedPrecision() {
+		if rules.Enabled(amendment.FeatureFixLendingProtocolV1_2) && !IsRepresentable(asset, newTotal) {
+			return ter.TecLIMIT_EXCEEDED
+		}
 		vd.AssetsTotal = numberToString(newTotal)
 		vd.AssetsAvailable = numberToString(availN.Add(assetsDepositedN))
 	}

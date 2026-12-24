@@ -385,9 +385,13 @@ func (l *LoanPay) Apply(ctx *tx.ApplyContext) ter.Result {
 func creditLoanPayment(v *vault.VaultLending, paid, totalDelta lmath.N, rules *amendment.Rules) ter.Result {
 	availableBefore := lendNumForRules(v.AssetsAvailable, rules)
 	totalBefore := lendNumForRules(v.AssetsTotal, rules)
+	total := totalBefore.Add(totalDelta)
+	if rules.Enabled(amendment.FeatureFixLendingProtocolV1_2) && !vault.IsRepresentable(v.Asset, total) {
+		return ter.TecLIMIT_EXCEEDED
+	}
 	credited := *v
 	credited.AssetsAvailable = numStr(availableBefore.Add(paid))
-	credited.AssetsTotal = numStr(totalBefore.Add(totalDelta))
+	credited.AssetsTotal = numStr(total)
 	if r := associateVaultAsset(&credited, rules); r != ter.TesSUCCESS {
 		return r
 	}

@@ -243,7 +243,12 @@ func (l *LoanSet) Apply(ctx *tx.ApplyContext) ter.Result {
 	paymentInterval := valOr(l.PaymentInterval, minPaymentInterval)
 	paymentTotal := valOr(l.PaymentTotal, 1)
 
-	props := lmath.ComputeLoanProperties(mathRules(ctx.Rules()), mAsset, principal, interestRate, paymentInterval, paymentTotal, uint32(b.ManagementFeeRate), vaultScale)
+	props, fits := computeIfRepresentable(ctx.Rules(), func() lmath.LoanProperties {
+		return lmath.ComputeLoanProperties(mathRules(ctx.Rules()), mAsset, principal, interestRate, paymentInterval, paymentTotal, uint32(b.ManagementFeeRate), vaultScale)
+	})
+	if !fits {
+		return ter.TecLIMIT_EXCEEDED
+	}
 	loanState := lmath.ConstructLoanState(props.LoanState.ValueOutstanding, principal, props.LoanState.ManagementFeeDue)
 
 	if loanOriginationExceedsVaultMaximumForRules(vinfo, vaultTotal, loanState.InterestDue, ctx.Rules()) {
@@ -278,6 +283,10 @@ func (l *LoanSet) Apply(ctx *tx.ApplyContext) ter.Result {
 	accountingDeltas := loanOriginationDeltas(vinfo, principal, loanState.InterestDue)
 	newDebtDelta := accountingDeltas.debtTotal
 	newDebtTotal := number(b.DebtTotal).Add(newDebtDelta)
+	fixV12 := ctx.Rules().Enabled(amendment.FeatureFixLendingProtocolV1_2)
+	if fixV12 && !vault.IsRepresentable(asset, newDebtTotal) {
+		return ter.TecLIMIT_EXCEEDED
+	}
 	if number(b.DebtMaximum).Signum() != 0 && number(b.DebtMaximum).Cmp(newDebtTotal) < 0 {
 		return ter.TecLIMIT_EXCEEDED
 	}
@@ -396,6 +405,9 @@ func (l *LoanSet) Apply(ctx *tx.ApplyContext) ter.Result {
 	} else {
 		newAvailable := vaultAvailable.Sub(principal)
 		newTotal := vaultTotal.Add(accountingDeltas.assetsTotal)
+		if fixV12 && !vault.IsRepresentable(asset, newTotal) {
+			return ter.TecLIMIT_EXCEEDED
+		}
 		if r := vault.UpdateVaultTotals(ctx, vaultKey, numStr(newTotal), numStr(newAvailable), vinfo.LossUnrealized); r != ter.TesSUCCESS {
 			return r
 		}

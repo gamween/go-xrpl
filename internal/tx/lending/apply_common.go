@@ -1,6 +1,8 @@
 package lending
 
 import (
+	"strings"
+
 	"github.com/LeJamon/go-xrpl/amendment"
 	"github.com/LeJamon/go-xrpl/internal/ledger/state"
 	"github.com/LeJamon/go-xrpl/internal/tx"
@@ -79,4 +81,25 @@ func checkAssetValue(n lmath.N, asset tx.Asset, rules *amendment.Rules) ter.Resu
 		return ter.TecPRECISION_LOSS
 	}
 	return ter.TesSUCCESS
+}
+
+// computeIfRepresentable reports false, with fixLendingProtocolV1_2, when compute panics on a value too large for its asset.
+func computeIfRepresentable[T any](rules *amendment.Rules, compute func() T) (result T, ok bool) {
+	if rules.Enabled(amendment.FeatureFixLendingProtocolV1_2) {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				if !isOutOfRangePanic(recovered) {
+					panic(recovered)
+				}
+				ok = false
+			}
+		}()
+	}
+	return compute(), true
+}
+
+func isOutOfRangePanic(recovered any) bool {
+	message, _ := recovered.(string)
+	return strings.HasPrefix(message, "XRPLNumber") ||
+		message == "IOUAmount overflow" || message == "Native currency amount out of range"
 }
