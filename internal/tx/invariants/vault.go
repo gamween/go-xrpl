@@ -496,6 +496,25 @@ func (c *vvChecker) lessOrEqualPlusOneUnit(lhs, rhs state.XRPLNumber, asset vvAs
 	return lhs.Cmp(rhs.Add(tolerance)) <= 0
 }
 
+// receiverGainIsPaidFor bounds the receiver's exact gain by the payer's exact loss, plus the rounding of the two trust lines.
+func (c *vvChecker) receiverGainIsPaidFor(receiver, payer vvDelta, asset vvAsset) bool {
+	gain, loss := receiver.delta, payer.delta.Negate()
+	if asset.integral() {
+		return gain.Cmp(loss) <= 0
+	}
+	number := func(mantissa int64, exponent int) state.XRPLNumber {
+		return state.NewXRPLNumberScaled(mantissa, exponent, c.numberScale, state.RoundToNearest)
+	}
+	// A balance is rounded to 18 digits, then to its 16-digit grid: half a unit, plus half a unit two digits below.
+	lineRounding := func(scale int) state.XRPLNumber {
+		return number(5, scale-1).Add(number(5, scale-3))
+	}
+	smallestIOU := number(state.MinMantissa, state.MinExponent)
+	arithmeticError := gain.Add(loss).Mul(number(2, -18))
+	tolerance := lineRounding(receiver.scale).Add(lineRounding(payer.scale)).Add(smallestIOU).Add(arithmeticError)
+	return gain.Sub(loss).Cmp(tolerance) <= 0
+}
+
 // finalize is the finalize phase; it returns "" when every invariant holds, or
 // the first violation message otherwise. Every rippled failure path funnels
 // through `return !enforce`, so reporting the first failure is equivalent to
@@ -847,6 +866,9 @@ func (c *vvChecker) reconcileDepositAssets(beforeVault, afterVault vvVault, vaul
 		if !addsUp {
 			return "deposit must change vault and depositor balance by equal amount"
 		}
+		if c.fixLendingProtocolV1_2Enabled() && !c.receiverGainIsPaidFor(maybeVaultDeltaAssets, maybeAccDeltaAssets, vaultAsset) {
+			return "deposit must not increase vault balance by more than depositor balance decreased"
+		}
 	}
 
 	return c.checkTotalsAddUp(beforeVault, afterVault, vaultAsset, minScale, vaultDeltaAssets, maybeVaultDeltaAssets.delta, "deposit")
@@ -1017,6 +1039,9 @@ func (c *vvChecker) reconcileWithdrawAssets(beforeVault, afterVault vvVault, vau
 			}
 			if !destroyedIsSubULP && !addsUp {
 				return "withdrawal must change vault and destination balance by equal amount"
+			}
+			if c.fixLendingProtocolV1_2Enabled() && !c.receiverGainIsPaidFor(destinationDelta, maybeVaultDeltaAssets, vaultAsset) {
+				return "withdrawal must not increase destination balance by more than vault balance decreased"
 			}
 		}
 	}
