@@ -79,9 +79,9 @@ func computeLatePayment(rules Rules, asset Asset, now uint32, principalOutstandi
 	if !IsPaymentLate(now, nextDueDate, rules.FixCleanup3_4_0) {
 		return ExtendedPaymentComponents{}, ter.TecTOO_SOON
 	}
-	latePaymentInterest := loanLatePaymentInterest(principalOutstanding, lateInterestRate, now, nextDueDate)
+	latePaymentInterest := loanLatePaymentInterest(principalOutstanding, lateInterestRate, now, nextDueDate, rules.stepRounding())
 	interest := roundToAssetNearest(asset, latePaymentInterest, loanScale)
-	roundedLateInterest, roundedLateManagementFee := computeInterestAndFeeParts(asset, interest, managementFeeRate, loanScale)
+	roundedLateInterest, roundedLateManagementFee := computeInterestAndFeeParts(rules, asset, interest, managementFeeRate, loanScale)
 	late := newExtended(periodic.PaymentComponents,
 		periodic.UntrackedManagementFee.Add(latePaymentFee).Add(roundedLateManagementFee),
 		periodic.UntrackedInterest.Add(roundedLateInterest))
@@ -99,9 +99,9 @@ func computeFullPayment(rules Rules, asset Asset, now uint32, principalOutstandi
 		return ExtendedPaymentComponents{}, ter.TecKILLED
 	}
 	theoreticalPrincipal := loanPrincipalFromPeriodicPayment(rules, periodicPayment, periodicRate, paymentRemaining)
-	fullPaymentInterest := ComputeFullPaymentInterest(theoreticalPrincipal, periodicRate, now, paymentInterval, prevPaymentDate, startDate, closeInterestRate)
+	fullPaymentInterest := ComputeFullPaymentInterest(rules, theoreticalPrincipal, periodicRate, now, paymentInterval, prevPaymentDate, startDate, closeInterestRate)
 	interest := roundToAsset(asset, fullPaymentInterest, loanScale, state.RoundDownward)
-	roundedFullInterest, roundedFullManagementFee := computeInterestAndFeeParts(asset, interest, managementFeeRate, loanScale)
+	roundedFullInterest, roundedFullManagementFee := computeInterestAndFeeParts(rules, asset, interest, managementFeeRate, loanScale)
 	full := newExtended(
 		PaymentComponents{
 			TrackedValueDelta:         principalOutstanding.Add(totalInterestOutstanding).Add(managementFeeOutstanding),
@@ -197,7 +197,7 @@ func LoanMakePayment(rules Rules, asset Asset, now uint32, loan *LoanAccount, ma
 		return LoanPaymentParts{}, ter.TecINTERNAL
 	}
 	loanScale := loan.LoanScale
-	periodicRate := loanPeriodicRateLike(loan.PrincipalOutstanding, loan.InterestRate, loan.PaymentInterval)
+	periodicRate := loanPeriodicRateLike(loan.PrincipalOutstanding, loan.InterestRate, loan.PaymentInterval, state.RoundToNearest)
 
 	if paymentType != PaymentLate && IsPaymentLate(now, loan.NextPaymentDueDate, rules.FixCleanup3_4_0) {
 		return LoanPaymentParts{}, ter.TecEXPIRED
@@ -264,7 +264,7 @@ func LoanMakePayment(rules Rules, asset Asset, now uint32, loan *LoanAccount, ma
 			overpayment = roundToAsset(asset, overpaymentRaw, loanScale, state.RoundDownward)
 		}
 		if !rules.FixCleanup3_2_0 || gtZero(overpayment) {
-			overpaymentComponents := computeOverpaymentComponents(asset, loanScale, overpayment, loan.OverpaymentInterestRate, loan.OverpaymentFee, managementFeeRate)
+			overpaymentComponents := computeOverpaymentComponents(rules, asset, loanScale, overpayment, loan.OverpaymentInterestRate, loan.OverpaymentFee, managementFeeRate)
 			if gtZero(overpaymentComponents.TrackedPrincipalDelta) {
 				oParts, ok, err := doOverpayment(rules, asset, loanScale, overpaymentComponents, loan, periodicRate, loan.PaymentRemaining, managementFeeRate)
 				if ok {

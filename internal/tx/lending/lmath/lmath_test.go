@@ -106,7 +106,7 @@ func TestComputeInterestAndFeeParts(t *testing.T) {
 		{"10% fee", num(1000, 0), 10_000, num(900, 0), num(100, 0)},
 	}
 	for _, tc := range cases {
-		gotI, gotF := computeInterestAndFeeParts(iou, tc.interest, tc.rate, scale)
+		gotI, gotF := computeInterestAndFeeParts(Rules{}, iou, tc.interest, tc.rate, scale)
 		eq(t, tc.name+" interest", gotI, tc.wantInterest)
 		eq(t, tc.name+" fee", gotF, tc.wantFee)
 	}
@@ -128,7 +128,7 @@ func TestLoanLatePaymentInterest(t *testing.T) {
 		{"late", num(1000, 0), 100_000, 3000, 2000, num(317097919837645865, -19)},
 	}
 	for _, tc := range cases {
-		eq(t, tc.name, loanLatePaymentInterest(tc.principal, tc.rate, tc.now, tc.due), tc.want)
+		eq(t, tc.name, loanLatePaymentInterest(tc.principal, tc.rate, tc.now, tc.due, state.RoundToNearest), tc.want)
 	}
 }
 
@@ -186,7 +186,7 @@ func TestLoanAccruedInterest(t *testing.T) {
 		{"standard", num(1000, 0), num(5, -2), 3000, 1000, 2000, month, num(1929012345679012346, -20)},
 	}
 	for _, tc := range cases {
-		eq(t, tc.name, loanAccruedInterest(tc.principal, tc.rate, tc.now, tc.start, tc.prev, tc.interval), tc.want)
+		eq(t, tc.name, loanAccruedInterest(tc.principal, tc.rate, tc.now, tc.start, tc.prev, tc.interval, state.RoundToNearest), tc.want)
 	}
 }
 
@@ -207,7 +207,7 @@ func TestComputeFullPaymentInterest(t *testing.T) {
 		{"standard", num(1000, 0), num(5, -2), 3000, month, 2000, 1000, 10_000, num(1000192901234567901, -16)},
 	}
 	for _, tc := range cases {
-		got := ComputeFullPaymentInterest(tc.principal, tc.rate, tc.now, tc.interval, tc.prev, tc.start, tc.closeRate)
+		got := ComputeFullPaymentInterest(Rules{}, tc.principal, tc.rate, tc.now, tc.interval, tc.prev, tc.start, tc.closeRate)
 		eq(t, tc.name, got, tc.want)
 	}
 }
@@ -215,7 +215,7 @@ func TestComputeFullPaymentInterest(t *testing.T) {
 func TestComputeOverpaymentComponents(t *testing.T) {
 	iou := Asset{Integral: false}
 	const scale = 1
-	c := computeOverpaymentComponents(iou, scale, num(1000, 0), 10_000, 50_000, 10_000)
+	c := computeOverpaymentComponents(Rules{}, iou, scale, num(1000, 0), 10_000, 50_000, 10_000)
 	eq(t, "untrackedManagementFee", c.UntrackedManagementFee, num(500, 0))
 	eq(t, "untrackedInterest", c.UntrackedInterest, num(90, 0))
 	eq(t, "trackedInterestPart", c.TrackedInterestPart(), num(90, 0))

@@ -211,7 +211,7 @@ func ComputeLoanPropertiesRate(rules Rules, asset Asset, principalOutstanding N,
 
 	roundedPrincipal := roundToAssetNearest(asset, principalOutstanding, loanScale)
 	totalInterest := totalValueOutstanding.Sub(roundedPrincipal)
-	feeOwed := computeManagementFee(asset, totalInterest, managementFeeRate, loanScale)
+	feeOwed := computeManagementFee(rules, asset, totalInterest, managementFeeRate, loanScale)
 
 	startingState := computeTheoreticalLoanState(rules, periodicPayment, periodicRate, paymentsRemaining, managementFeeRate)
 	zero := zeroLike(principalOutstanding)
@@ -232,7 +232,7 @@ func ComputeLoanPropertiesRate(rules Rules, asset Asset, principalOutstanding N,
 // ComputeLoanProperties derives a loan's properties from the annualized interest
 // rate and payment interval (rippled computeLoanProperties, the rate overload).
 func ComputeLoanProperties(rules Rules, asset Asset, principalOutstanding N, interestRate uint32, paymentInterval uint32, paymentsRemaining uint32, managementFeeRate uint32, minimumScale int) LoanProperties {
-	periodicRate := loanPeriodicRateLike(principalOutstanding, interestRate, paymentInterval)
+	periodicRate := loanPeriodicRateLike(principalOutstanding, interestRate, paymentInterval, state.RoundToNearest)
 	return ComputeLoanPropertiesRate(rules, asset, principalOutstanding, periodicRate, paymentsRemaining, managementFeeRate, minimumScale)
 }
 
@@ -263,10 +263,11 @@ func CheckLoanGuards(asset Asset, principalRequested N, expectInterest bool, pay
 
 // computeOverpaymentComponents computes the payment components for an overpayment
 // (rippled computeOverpaymentComponents, eqs. 20-22).
-func computeOverpaymentComponents(asset Asset, loanScale int, overpayment N, overpaymentInterestRate, overpaymentFeeRate, managementFeeRate uint32) ExtendedPaymentComponents {
-	overpaymentFee := roundToAssetNearest(asset, tenthBipsOfValue(overpayment, overpaymentFeeRate), loanScale)
-	interest := roundToAssetNearest(asset, tenthBipsOfValue(overpayment, overpaymentInterestRate), loanScale)
-	roundedInterest, roundedManagementFee := computeInterestAndFeeParts(asset, interest, managementFeeRate, loanScale)
+func computeOverpaymentComponents(rules Rules, asset Asset, loanScale int, overpayment N, overpaymentInterestRate, overpaymentFeeRate, managementFeeRate uint32) ExtendedPaymentComponents {
+	mode := rules.stepRounding()
+	overpaymentFee := roundToAssetNearest(asset, TenthBipsOfValueRounded(overpayment, overpaymentFeeRate, mode), loanScale)
+	interest := roundToAssetNearest(asset, TenthBipsOfValueRounded(overpayment, overpaymentInterestRate, mode), loanScale)
+	roundedInterest, roundedManagementFee := computeInterestAndFeeParts(rules, asset, interest, managementFeeRate, loanScale)
 	p := PaymentComponents{
 		TrackedValueDelta:         overpayment.Sub(overpaymentFee),
 		TrackedPrincipalDelta:     overpayment.Sub(roundedInterest).Sub(roundedManagementFee).Sub(overpaymentFee),

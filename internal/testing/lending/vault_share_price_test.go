@@ -47,8 +47,8 @@ func TestSoleHolderEmptiesVaultGrownByLateInterest(t *testing.T) {
 		return vault.NewVaultClawback(f.issuer.Address, f.vaultID, holder.Address)
 	}
 	const (
-		higher, higherTotal = int64(8_999_999_999_999_942), "1367945414764070474"
-		lower, lowerTotal   = int64(8_999_999_999_999_916), "1367945414764066518"
+		higher, higherTotal = int64(8_999_999_999_999_943), "1367945630232107162"
+		lower, lowerTotal   = int64(8_999_999_999_999_930), "1367945630232105179"
 	)
 	for _, tc := range []struct {
 		name       string
@@ -78,7 +78,7 @@ func TestSoleHolderEmptiesVaultGrownByLateInterest(t *testing.T) {
 			f.fund(f.borrower, 2_000_000_000_000_000_000)
 			start, ok := decodeLendingEntry(t, f.env, f.loanKey)["StartDate"].(uint32)
 			require.True(t, ok)
-			f.env.CloseToParentCloseTime(start + twoYears + 10)
+			f.env.CloseToParentCloseTime(start + twoYears + 20)
 			for range installments {
 				f.payLoan(f.amount(30_000_000_000_000_000, 0), lending.TfLoanLatePayment)
 				f.env.Close()

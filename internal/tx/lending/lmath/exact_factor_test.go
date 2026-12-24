@@ -77,7 +77,7 @@ func requireExactFactor(t *testing.T, inputs ...factorInput) {
 }
 
 func rateOver(scale state.MantissaScale, interestRate, interval uint32) N {
-	return loanPeriodicRateLike(NumScaled(0, 0, scale), interestRate, interval)
+	return loanPeriodicRateLike(NumScaled(0, 0, scale), interestRate, interval, state.RoundToNearest)
 }
 
 func sampleCounts() []uint32 {
