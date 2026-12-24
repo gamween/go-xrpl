@@ -359,7 +359,10 @@ func (v *VaultCreate) Apply(ctx *tx.ApplyContext) ter.Result {
 	txFlags := v.GetFlags()
 	mptFlags := uint32(0)
 	if txFlags&VaultFlagShareNonTransferable == 0 {
-		mptFlags |= entry.LsfMPTCanEscrow | entry.LsfMPTCanTrade | entry.LsfMPTCanTransfer
+		mptFlags |= entry.LsfMPTCanTrade | entry.LsfMPTCanTransfer
+		if !ctx.Rules().Enabled(amendment.FeatureFixLendingProtocolV1_2) {
+			mptFlags |= entry.LsfMPTCanEscrow
+		}
 	}
 	if txFlags&VaultFlagPrivate != 0 {
 		mptFlags |= entry.LsfMPTRequireAuth
