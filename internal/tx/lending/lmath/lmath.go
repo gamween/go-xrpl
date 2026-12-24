@@ -290,6 +290,16 @@ func loanLatePaymentInterest(principalOutstanding N, lateInterestRate uint32, no
 	return principalOutstanding.MulRounded(rate, mode)
 }
 
+// lateInstalmentInterest charges the principal left for at most one interval and the principal repaid for every overdue second.
+func lateInstalmentInterest(principalOutstanding, principalRepaid N, lateInterestRate, now, nextPaymentDueDate, paymentInterval uint32, mode state.RoundingMode) N {
+	if now <= nextPaymentDueDate || now-nextPaymentDueDate <= paymentInterval || principalRepaid.Equal(principalOutstanding) {
+		return loanLatePaymentInterest(principalOutstanding, lateInterestRate, now, nextPaymentDueDate, mode)
+	}
+	firstInterval := loanLatePaymentInterest(principalOutstanding, lateInterestRate, nextPaymentDueDate+paymentInterval, nextPaymentDueDate, mode)
+	repaidAfter := loanLatePaymentInterest(principalRepaid, lateInterestRate, now, nextPaymentDueDate+paymentInterval, mode)
+	return firstInterval.AddRounded(repaidAfter, mode)
+}
+
 // loanAccruedInterest returns interest accrued since the last payment (rippled
 // loanAccruedInterest, eq. 27). Returns zero if the loan is paid ahead.
 func loanAccruedInterest(principalOutstanding N, periodicRate N, now uint32, startDate uint32, prevPaymentDate uint32, paymentInterval uint32, mode state.RoundingMode) N {

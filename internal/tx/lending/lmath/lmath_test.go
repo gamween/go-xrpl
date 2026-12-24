@@ -132,6 +132,43 @@ func TestLoanLatePaymentInterest(t *testing.T) {
 	}
 }
 
+func TestLateInstalmentInterest(t *testing.T) {
+	const due, day, rate = uint32(1_000_000), uint32(86_400), uint32(12_000)
+	wholePrincipal := func(principal N, now uint32) N {
+		return loanLatePaymentInterest(principal, rate, now, due, state.RoundToNearest)
+	}
+	for _, tc := range []struct {
+		name              string
+		principal, repaid N
+		rate, now         uint32
+		want              N
+	}{
+		{"at the due date", num(1_200, 0), num(100, 0), rate, due, num(0, 0)},
+		{"before the due date", num(1_200, 0), num(100, 0), rate, due - 1, num(0, 0)},
+		{"no principal", num(0, 0), num(0, 0), rate, due + 3*month, num(0, 0)},
+		{"no late rate", num(1_200, 0), num(100, 0), 0, due + 3*month, num(0, 0)},
+		{"one second", num(1_200, 0), num(100, 0), rate, due + 1, wholePrincipal(num(1_200, 0), due+1)},
+		{"one interval", num(1_200, 0), num(100, 0), rate, due + month, wholePrincipal(num(1_200, 0), due+month)},
+		{"61 days", num(1_200, 0), num(100, 0), rate, due + 2*month + day, num(1_285_479_452_054_794_521, -17)},
+		{"31 days", num(1_100, 0), num(100, 0), rate, due + month + day, num(1_088_219_178_082_191_781, -17)},
+		{"1 day", num(1_000, 0), num(100, 0), rate, due + day, num(3_287_671_232_876_712_329, -19)},
+		{"final instalment", num(1_000, 0), num(1_000, 0), rate, due + 5*month + 17, wholePrincipal(num(1_000, 0), due+5*month+17)},
+		{"no principal repaid", num(2, 0), num(0, 0), rate, due + 3*month, wholePrincipal(num(2, 0), due+month)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eq(t, "late interest", lateInstalmentInterest(tc.principal, tc.repaid, tc.rate, tc.now, due, month, state.RoundToNearest), tc.want)
+		})
+	}
+}
+
+func TestLateInstalmentInterestPastTheLargestDueDate(t *testing.T) {
+	const due, day, interval = uint32(4_000_000_000), uint32(86_400), uint32(400_000_000)
+	want := loanLatePaymentInterest(num(1_000, 0), 12_000, due+day, due, state.RoundToNearest)
+	for _, repaid := range []N{num(1_000, 0), num(100, 0)} {
+		eq(t, "late interest", lateInstalmentInterest(num(1_000, 0), repaid, 12_000, due+day, due, interval, state.RoundToNearest), want)
+	}
+}
+
 func TestLoanMakePaymentDueDateBoundary(t *testing.T) {
 	newLoan := func() *LoanAccount {
 		return &LoanAccount{

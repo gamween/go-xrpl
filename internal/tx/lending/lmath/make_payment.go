@@ -30,6 +30,7 @@ type LoanAccount struct {
 	LatePaymentFee           N
 	ClosePaymentFee          N
 	HasOverpaymentFlag       bool // lsfLoanOverpayment
+	FixedPrecision           bool // the loan's vault is fixed-precision
 }
 
 // IsPaymentLate reports whether the payment due date has passed relative to now.
@@ -75,15 +76,21 @@ func doPayment(payment ExtendedPaymentComponents, loan *LoanAccount) LoanPayment
 // computeLatePayment builds the components for a late payment (rippled
 // computeLatePayment). Returns the failing tec (tecTOO_SOON /
 // tecINSUFFICIENT_PAYMENT) when the payment cannot be made.
-func computeLatePayment(rules Rules, asset Asset, now uint32, principalOutstanding N, nextDueDate uint32, periodic ExtendedPaymentComponents, lateInterestRate uint32, loanScale int, latePaymentFee, amount N, managementFeeRate uint32) (ExtendedPaymentComponents, ter.Result) {
-	if !IsPaymentLate(now, nextDueDate, rules.FixCleanup3_4_0) {
+func computeLatePayment(rules Rules, asset Asset, now uint32, loan *LoanAccount, periodic ExtendedPaymentComponents, amount N, managementFeeRate uint32) (ExtendedPaymentComponents, ter.Result) {
+	if !IsPaymentLate(now, loan.NextPaymentDueDate, rules.FixCleanup3_4_0) {
 		return ExtendedPaymentComponents{}, ter.TecTOO_SOON
 	}
-	latePaymentInterest := loanLatePaymentInterest(principalOutstanding, lateInterestRate, now, nextDueDate, rules.stepRounding())
-	interest := roundToAsset(asset, latePaymentInterest, loanScale, rules.chargeRounding(state.RoundToNearest))
-	roundedLateInterest, roundedLateManagementFee := computeInterestAndFeeParts(rules, asset, interest, managementFeeRate, loanScale)
+	// Other loans pay late interest on their whole principal from each due date.
+	principalRepaid := loan.PrincipalOutstanding
+	if rules.FixLendingProtocolV1_2 && loan.FixedPrecision {
+		principalRepaid = periodic.TrackedPrincipalDelta
+	}
+	latePaymentInterest := lateInstalmentInterest(loan.PrincipalOutstanding, principalRepaid, loan.LateInterestRate,
+		now, loan.NextPaymentDueDate, loan.PaymentInterval, rules.stepRounding())
+	interest := roundToAsset(asset, latePaymentInterest, loan.LoanScale, rules.chargeRounding(state.RoundToNearest))
+	roundedLateInterest, roundedLateManagementFee := computeInterestAndFeeParts(rules, asset, interest, managementFeeRate, loan.LoanScale)
 	late := newExtended(periodic.PaymentComponents,
-		periodic.UntrackedManagementFee.Add(latePaymentFee).Add(roundedLateManagementFee),
+		periodic.UntrackedManagementFee.Add(loan.LatePaymentFee).Add(roundedLateManagementFee),
 		periodic.UntrackedInterest.Add(roundedLateInterest))
 	if amount.Cmp(late.TotalDue) < 0 {
 		return ExtendedPaymentComponents{}, ter.TecINSUFFICIENT_PAYMENT
@@ -269,8 +276,7 @@ func LoanMakePayment(rules Rules, asset Asset, now uint32, loan *LoanAccount, ma
 	periodic := periodicOf()
 
 	if paymentType == PaymentLate {
-		late, t := computeLatePayment(rules, asset, now, loan.PrincipalOutstanding, loan.NextPaymentDueDate, periodic,
-			loan.LateInterestRate, loanScale, loan.LatePaymentFee, amount, managementFeeRate)
+		late, t := computeLatePayment(rules, asset, now, loan, periodic, amount, managementFeeRate)
 		if t != ter.TesSUCCESS {
 			return LoanPaymentParts{}, t
 		}

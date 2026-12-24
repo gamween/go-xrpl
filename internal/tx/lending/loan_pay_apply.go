@@ -273,6 +273,7 @@ func (l *LoanPay) Apply(ctx *tx.ApplyContext) ter.Result {
 	}
 
 	acc := loanToAccount(loan, ctx.Rules())
+	acc.FixedPrecision = fixedPrecision
 	amount := amountToLendNumForRules(l.Amount, ctx.Rules())
 	parts, t := lmath.LoanMakePayment(
 		mathRules(ctx.Rules()),
