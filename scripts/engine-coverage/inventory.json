@@ -11317,14 +11317,14 @@
         "Preclaim": [
           {
             "path": "internal/tx/mpt/mptoken_issuance_destroy.go",
-            "line": 83,
+            "line": 84,
             "symbol": "MPTokenIssuanceDestroy.Preclaim"
           }
         ],
         "Apply": [
           {
             "path": "internal/tx/mpt/mptoken_issuance_destroy.go",
-            "line": 116,
+            "line": 120,
             "symbol": "MPTokenIssuanceDestroy.Apply"
           }
         ]
