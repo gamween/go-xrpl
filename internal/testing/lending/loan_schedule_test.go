@@ -11,9 +11,13 @@ import (
 	"github.com/LeJamon/go-xrpl/internal/tx/vault"
 	"github.com/LeJamon/go-xrpl/keylet"
 	"github.com/LeJamon/go-xrpl/protocol"
+	"github.com/stretchr/testify/require"
 )
 
-const oneYear = protocol.SecondsInYear
+const (
+	oneDay  = uint32(24 * 60 * 60)
+	oneYear = protocol.SecondsInYear
+)
 
 var vaultVersions = map[string]uint8{
 	"legacy": vaultVersionLegacy, "cash basis": vault.VaultVersionCashBasis, "fixed precision": vault.VaultVersionFixedPrecision,
@@ -60,6 +64,36 @@ func TestLoanPayKeepsValueOnSchedule(t *testing.T) {
 					f.pay(t, loan, 68, 0)
 				}
 				requireLoanOwes(t, f.env, loan, tc.value, "871", tc.fee)
+			})
+		}
+	}
+}
+
+func TestLoanPayChargesAtLeastOneUnitOfLateInterest(t *testing.T) {
+	for name, version := range vaultVersions {
+		for _, tc := range []struct {
+			fix             bool
+			assetsAvailable string
+		}{
+			{true, "9089"},
+			{false, "9088"},
+		} {
+			t.Run(name+"/"+lendingFixName(tc.fix), func(t *testing.T) {
+				f := newXRPRangeBroker(t, version, 10_000)
+				f.setLendingFix(t, tc.fix, version)
+				jtx.RequireTxSuccess(t, f.submitLoan(t, "1000", func(set *lending.LoanSet) {
+					rate, lateRate, interval, payments := uint32(10_000), uint32(1_000), 30*oneDay, uint32(12)
+					set.InterestRate, set.LateInterestRate = &rate, &lateRate
+					set.PaymentInterval, set.PaymentTotal = &interval, &payments
+				}))
+				loan := keylet.Loan(f.brokerKey.Key, 1)
+				due, ok := decodeLendingEntry(t, f.env, loan)["NextPaymentDueDate"].(uint32)
+				require.True(t, ok)
+				f.env.CloseToParentCloseTime(due + 10)
+
+				const instalment = 88
+				f.pay(t, loan, instalment+1, lending.TfLoanLatePayment)
+				assertLendingField(t, "Vault", decodeLendingEntry(t, f.env, f.vaultKey), "AssetsAvailable", tc.assetsAvailable)
 			})
 		}
 	}

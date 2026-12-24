@@ -46,7 +46,7 @@ func TestSoleHolderEmptiesVaultGrownByLateInterest(t *testing.T) {
 	clawback := func(f *vaultLoanFixture, holder *jtx.Account) tx.Transaction {
 		return vault.NewVaultClawback(f.issuer.Address, f.vaultID, holder.Address)
 	}
-	const higher, lower = int64(8_999_999_999_999_977), int64(8_999_999_999_999_930)
+	const higher, lower = int64(8_999_999_999_999_919), int64(8_999_999_999_999_914)
 	for _, tc := range []struct {
 		name       string
 		deposit    int64
@@ -55,12 +55,12 @@ func TestSoleHolderEmptiesVaultGrownByLateInterest(t *testing.T) {
 		withoutFix bool
 		want       ter.Result
 	}{
-		{"withdraw", higher, "1367945630232112182", withdraw, false, ter.TesSUCCESS},
-		{"clawback", higher, "1367945630232112182", clawback, false, ter.TesSUCCESS},
-		{"clawback of a lower total", lower, "1367945630232105039", clawback, false, ter.TesSUCCESS},
-		{"withdraw without fixLendingProtocolV1_2", higher, "1367945630232112332", withdraw, true, ter.TecINSUFFICIENT_FUNDS},
-		{"clawback without fixLendingProtocolV1_2", higher, "1367945630232112332", clawback, true, ter.TecINTERNAL},
-		{"clawback of a lower total without fixLendingProtocolV1_2", lower, "1367945630232105179", clawback, true, ter.TecINVARIANT_FAILED},
+		{"withdraw", higher, "1367945845700139971", withdraw, false, ter.TesSUCCESS},
+		{"clawback", higher, "1367945845700139971", clawback, false, ter.TesSUCCESS},
+		{"clawback of a lower total", lower, "1367945845700139212", clawback, false, ter.TesSUCCESS},
+		{"withdraw without fixLendingProtocolV1_2", higher, "1367945845700140041", withdraw, true, ter.TecINSUFFICIENT_FUNDS},
+		{"clawback without fixLendingProtocolV1_2", higher, "1367945845700140041", clawback, true, ter.TecINTERNAL},
+		{"clawback of a lower total without fixLendingProtocolV1_2", lower, "1367945845700139282", clawback, true, ter.TecINVARIANT_FAILED},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const installments, twoYears = uint32(150), uint32(2 * 365 * 24 * 60 * 60)
@@ -75,7 +75,7 @@ func TestSoleHolderEmptiesVaultGrownByLateInterest(t *testing.T) {
 			f.fund(f.borrower, 2_000_000_000_000_000_000)
 			start, ok := decodeLendingEntry(t, f.env, f.loanKey)["StartDate"].(uint32)
 			require.True(t, ok)
-			f.env.CloseToParentCloseTime(start + twoYears + 20)
+			f.env.CloseToParentCloseTime(start + twoYears + 30)
 			for range installments {
 				f.payLoan(f.amount(30_000_000_000_000_000, 0), lending.TfLoanLatePayment)
 				f.env.Close()

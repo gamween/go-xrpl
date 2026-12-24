@@ -80,7 +80,7 @@ func computeLatePayment(rules Rules, asset Asset, now uint32, principalOutstandi
 		return ExtendedPaymentComponents{}, ter.TecTOO_SOON
 	}
 	latePaymentInterest := loanLatePaymentInterest(principalOutstanding, lateInterestRate, now, nextDueDate, rules.stepRounding())
-	interest := roundToAssetNearest(asset, latePaymentInterest, loanScale)
+	interest := roundToAsset(asset, latePaymentInterest, loanScale, rules.chargeRounding(state.RoundToNearest))
 	roundedLateInterest, roundedLateManagementFee := computeInterestAndFeeParts(rules, asset, interest, managementFeeRate, loanScale)
 	late := newExtended(periodic.PaymentComponents,
 		periodic.UntrackedManagementFee.Add(latePaymentFee).Add(roundedLateManagementFee),
@@ -100,7 +100,7 @@ func computeFullPayment(rules Rules, asset Asset, now uint32, principalOutstandi
 	}
 	theoreticalPrincipal := loanPrincipalFromPeriodicPayment(rules, periodicPayment, periodicRate, paymentRemaining)
 	fullPaymentInterest := ComputeFullPaymentInterest(rules, theoreticalPrincipal, periodicRate, now, paymentInterval, prevPaymentDate, startDate, closeInterestRate)
-	interest := roundToAsset(asset, fullPaymentInterest, loanScale, state.RoundDownward)
+	interest := roundToAsset(asset, fullPaymentInterest, loanScale, rules.chargeRounding(state.RoundDownward))
 	roundedFullInterest, roundedFullManagementFee := computeInterestAndFeeParts(rules, asset, interest, managementFeeRate, loanScale)
 	full := newExtended(
 		PaymentComponents{

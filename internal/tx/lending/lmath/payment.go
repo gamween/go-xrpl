@@ -277,9 +277,11 @@ func CheckLoanGuards(asset Asset, principalRequested N, expectInterest bool, pay
 // computeOverpaymentComponents computes the payment components for an overpayment
 // (rippled computeOverpaymentComponents, eqs. 20-22).
 func computeOverpaymentComponents(rules Rules, asset Asset, loanScale int, overpayment N, overpaymentInterestRate, overpaymentFeeRate, managementFeeRate uint32) ExtendedPaymentComponents {
-	mode := rules.stepRounding()
-	overpaymentFee := roundToAssetNearest(asset, TenthBipsOfValueRounded(overpayment, overpaymentFeeRate, mode), loanScale)
-	interest := roundToAssetNearest(asset, TenthBipsOfValueRounded(overpayment, overpaymentInterestRate, mode), loanScale)
+	charge := func(rate uint32) N {
+		exact := TenthBipsOfValueRounded(overpayment, rate, rules.stepRounding())
+		return roundToAsset(asset, exact, loanScale, rules.chargeRounding(state.RoundToNearest))
+	}
+	overpaymentFee, interest := charge(overpaymentFeeRate), charge(overpaymentInterestRate)
 	roundedInterest, roundedManagementFee := computeInterestAndFeeParts(rules, asset, interest, managementFeeRate, loanScale)
 	p := PaymentComponents{
 		TrackedValueDelta:         overpayment.Sub(overpaymentFee),

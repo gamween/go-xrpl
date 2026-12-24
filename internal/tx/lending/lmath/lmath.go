@@ -40,6 +40,15 @@ func (r Rules) stepRounding() state.RoundingMode {
 	return state.RoundToNearest
 }
 
+// chargeRounding is the mode that rounds a computed charge to the loan scale:
+// up with fixLendingProtocolV1_2, or the mode the charge had before.
+func (r Rules) chargeRounding(before state.RoundingMode) state.RoundingMode {
+	if r.FixLendingProtocolV1_2 {
+		return state.RoundUpward
+	}
+	return before
+}
+
 // N is a large-scale XRPLNumber, the type every lending computation runs on.
 type N = state.XRPLNumber
 
