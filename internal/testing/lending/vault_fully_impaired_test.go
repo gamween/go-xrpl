@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	jtx "github.com/LeJamon/go-xrpl/internal/testing"
+	"github.com/LeJamon/go-xrpl/internal/tx/lending"
 	"github.com/LeJamon/go-xrpl/internal/tx/ter"
 	"github.com/LeJamon/go-xrpl/internal/tx/vault"
 	"github.com/stretchr/testify/require"
@@ -62,6 +63,35 @@ func TestVaultFullyImpairedDefault(t *testing.T) {
 		for _, holder := range f.holders {
 			f.requirePaid(holder, "0")
 		}
+		f.deleteEmptyVault()
+	})
+}
+
+func TestVaultFullyImpairedRedemption(t *testing.T) {
+	forEachFullyImpairedVault(t, func(t *testing.T, f *vaultLoanFixture, fix bool) {
+		first, second := f.holders[0], f.holders[1]
+		repay := func() {
+			f.payLoan(f.amount(2_000, 0), lending.TfLoanLatePayment)
+			f.deleteLoan()
+			require.Equal(t, "2000", f.assetsTotal())
+			require.Empty(t, f.vault().LossUnrealized)
+		}
+		if !fix {
+			f.requirePaid(first, "0")
+			repay()
+			f.requirePaid(second, "2000")
+			f.deleteEmptyVault()
+			return
+		}
+		f.requireRefused(ter.TecPRECISION_LOSS, f.withdrawAll(first))
+		f.requireRefused(ter.TecPRECISION_LOSS, f.withdrawShares(first, f.shares(first)/2))
+		if !f.asset.IsNative() {
+			f.requireRefused(ter.TecPRECISION_LOSS, f.returnAllToIssuer(first))
+			f.requireRefused(ter.TecPRECISION_LOSS, f.clawback(f.issuer, first, nil))
+		}
+		repay()
+		f.requirePaid(second, "1000")
+		f.requirePaid(first, "1000")
 		f.deleteEmptyVault()
 	})
 }

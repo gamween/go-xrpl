@@ -321,22 +321,18 @@ func (v *VaultWithdraw) withdrawalAmounts(
 	issuance *state.MPTokenIssuanceData,
 	rate uint32,
 ) (
-	assetsTotalN, availN, assetsWithdrawnN state.XRPLNumber,
+	exchange shareExchange,
+	assetsWithdrawnN state.XRPLNumber,
 	shares uint64,
-	fix320 bool,
 	result ter.Result,
 ) {
 	result = ter.TesSUCCESS
 
 	rules := ctx.Rules()
-	exchange := newShareExchange(vd, issuance.OutstandingAmount, rules)
-	assetsTotalN = exchange.assetsTotal
-	availN, _ = vaultNumberForRules(vd.AssetsAvailable, rules)
-
-	fix320 = rules.FixCleanup3_2_0Enabled()
+	exchange = newShareExchange(vd, issuance.OutstandingAmount, rules)
 	asset := vaultAssetOf(vd)
 	integral := asset.IsNative() || asset.IsMPT()
-	if fix320 && isSoleShareholder(ctx.View, ctx.AccountID, vd.ShareMPTID, issuance.OutstandingAmount) {
+	if rules.FixCleanup3_2_0Enabled() && isSoleShareholder(ctx.View, ctx.AccountID, vd.ShareMPTID, issuance.OutstandingAmount) {
 		exchange = exchange.waiveLoss()
 	}
 
@@ -354,7 +350,7 @@ func (v *VaultWithdraw) withdrawalAmounts(
 		assetsN := addTransferFee(amountN, integral, rate, ctx.NumberContext())
 		shares, assetsWithdrawnN, result = assetWithdrawalAmounts(exchange, assetsN, rules.FixCleanup3_4_0Enabled())
 		if result != ter.TesSUCCESS {
-			return assetsTotalN, availN, assetsWithdrawnN, 0, fix320, result
+			return exchange, assetsWithdrawnN, 0, result
 		}
 	}
 	// An int64 overflow returns tecPATH_DRY. Exceeding the XRP cap within
@@ -362,23 +358,19 @@ func (v *VaultWithdraw) withdrawalAmounts(
 	if integral {
 		units := assetsWithdrawnN.ToInt64WithMode(state.RoundTowardsZero)
 		if asset.IsNative() && aboveNativeMax(units) {
-			return assetsTotalN, availN, assetsWithdrawnN, 0, fix320, ter.TefEXCEPTION
+			return exchange, assetsWithdrawnN, 0, ter.TefEXCEPTION
 		}
 	}
 
-	if rules.Enabled(amendment.FeatureFixCleanup3_4_0) && shares != issuance.OutstandingAmount {
-		if v.amountIsShares(vd) && assetsWithdrawnN.IsZero() && !exchange.assetsTotalForWithdrawal().IsZero() {
-			return assetsTotalN, availN, assetsWithdrawnN, shares, fix320, ter.TecPRECISION_LOSS
-		}
-		dustBase := assetsTotalN
-		if vd.LEVersion == VaultVersionFixedPrecision {
-			dustBase = availN
-		}
-		if debitIsNonZeroDust(dustBase, assetsWithdrawnN, asset) {
-			return assetsTotalN, availN, assetsWithdrawnN, shares, fix320, ter.TecPRECISION_LOSS
-		}
+	return exchange, assetsWithdrawnN, shares, ter.TesSUCCESS
+}
+
+// zeroPayoutHasValue reports whether assets, or loans that can still recover, back the redeemed shares.
+func (v *VaultWithdraw) zeroPayoutHasValue(vd *vaultData, exchange shareExchange, rules *amendment.Rules) bool {
+	if exchange.exact {
+		return !exchange.assetsTotal.IsZero()
 	}
-	return assetsTotalN, availN, assetsWithdrawnN, shares, fix320, ter.TesSUCCESS
+	return rules.FixCleanup3_4_0Enabled() && v.amountIsShares(vd) && !exchange.assetsTotalForWithdrawal().IsZero()
 }
 
 func addWithdrawDestinationHolding(ctx *tx.ApplyContext, asset tx.Asset) ter.Result {
@@ -424,15 +416,28 @@ func (v *VaultWithdraw) Apply(ctx *tx.ApplyContext) ter.Result {
 		return ter.TefINTERNAL
 	}
 	rate := withdrawalTransferRate(ctx.View, rules, ctx.AccountID, dstID, asset)
-	assetsTotalN, availN, assetsWithdrawnN, shares, fix320, result := v.withdrawalAmounts(ctx, vd, issuance, rate)
+	exchange, assetsWithdrawnN, shares, result := v.withdrawalAmounts(ctx, vd, issuance, rate)
 	if result != ter.TesSUCCESS {
 		return result
 	}
+	assetsTotalN, availN := exchange.assetsTotal, mustVaultNumber(vd.AssetsAvailable, rules)
 	fix340 := rules.FixCleanup3_4_0Enabled()
 	integral := asset.IsNative() || asset.IsMPT()
 	isFinal := shares == issuance.OutstandingAmount
 	if vd.LEVersion == VaultVersionFixedPrecision && isFinal && !mustVaultNumber(vd.AssetsDeployed, rules).IsZero() {
 		return ter.TecHAS_OBLIGATIONS
+	}
+	dustExit := false
+	if !isFinal && assetsWithdrawnN.IsZero() && v.zeroPayoutHasValue(vd, exchange, rules) {
+		dustExit = v.amountIsShares(vd) && dstID == ctx.AccountID && isDustExit(ctx.View, vd, exchange, ctx.AccountID, shares)
+		if !dustExit {
+			return ter.TecPRECISION_LOSS
+		}
+	}
+	if fix340 && !isFinal {
+		if result := checkDebitNotDust(vd, exchange, availN, assetsWithdrawnN); result != ter.TesSUCCESS {
+			return result
+		}
 	}
 	// The caller must hold enough shares.
 	token, terr := readMPToken(ctx.View, keylet.MPTokenByID(vd.ShareMPTID, ctx.AccountID))
@@ -477,7 +482,7 @@ func (v *VaultWithdraw) Apply(ctx *tx.ApplyContext) ter.Result {
 		return ter.TecINSUFFICIENT_FUNDS
 	}
 
-	if fix320 && shares == issuance.OutstandingAmount {
+	if isFinal && rules.FixCleanup3_2_0Enabled() {
 		// Burning every outstanding share drains the vault: pay out all remaining
 		// available assets and leave no dust behind. Reaching here with a non-zero
 		// unrealized loss is impossible — the available-assets guard above rejects
@@ -520,6 +525,11 @@ func (v *VaultWithdraw) Apply(ctx *tx.ApplyContext) ter.Result {
 		if res := removeEmptyShareMPToken(ctx, ctx.AccountID, vd.ShareMPTID); res != ter.TesSUCCESS && res != ter.TecHAS_OBLIGATIONS {
 			return res
 		}
+	}
+
+	// A dust exit pays nothing: no holding to create, no amount to send.
+	if dustExit {
+		return ter.TesSUCCESS
 	}
 
 	// Deliver the asset to the destination, creating a holding when withdrawing

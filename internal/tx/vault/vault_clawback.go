@@ -346,19 +346,20 @@ func (v *VaultClawback) clawbackAmounts(
 	if sharesDestroyed == 0 {
 		return assetsTotalN, availN, assetsRecoveredN, 0, ter.TecPRECISION_LOSS
 	}
-	if rules.FixCleanup3_4_0Enabled() {
-		defer recoverVaultNumberOverflow(&result)
-		// A fixed-precision vault debits AssetsAvailable; other vaults debit
-		// AssetsTotal (VaultHelpers.cpp debitIsNonZeroDust).
-		dustBase := assetsTotalN
-		if vd.LEVersion == VaultVersionFixedPrecision {
-			dustBase = availN
-		}
-		if debitIsNonZeroDust(dustBase, assetsRecoveredN, exchange.asset) {
+	hasValue := !assetsTotalN.IsZero() || !availN.IsZero()
+	if exchange.exact && hasValue && assetsRecoveredN.IsZero() && !v.clawsBackShares(vd, accountID) {
+		if !v.takesWholeBalance() || !isDustExit(ctx.View, vd, exchange, holderID, sharesDestroyed) {
 			return assetsTotalN, availN, assetsRecoveredN, sharesDestroyed, ter.TecPRECISION_LOSS
 		}
 	}
-	return assetsTotalN, availN, assetsRecoveredN, sharesDestroyed, ter.TesSUCCESS
+	if rules.FixCleanup3_4_0Enabled() {
+		result = checkDebitNotDust(vd, exchange, availN, assetsRecoveredN)
+	}
+	return assetsTotalN, availN, assetsRecoveredN, sharesDestroyed, result
+}
+
+func (v *VaultClawback) takesWholeBalance() bool {
+	return v.Amount == nil || v.Amount.IsZero()
 }
 
 func (v *VaultClawback) assetClawbackAmounts(
@@ -367,7 +368,7 @@ func (v *VaultClawback) assetClawbackAmounts(
 ) (assetsRecoveredN state.XRPLNumber, sharesDestroyed uint64, result ter.Result) {
 	rules := ctx.Rules()
 	numberScale := vaultNumberScale(rules)
-	allShares := v.Amount == nil || v.Amount.IsZero()
+	allShares := v.takesWholeBalance()
 	if allShares && !rules.Enabled(amendment.FeatureFixCleanup3_1_3) {
 		held := holderMPTBalance(ctx.View, vd.ShareMPTID, holderID)
 		sharesN := state.NewXRPLNumberScaled(int64(held), 0, numberScale, state.RoundToNearest)

@@ -109,3 +109,13 @@ func (e shareExchange) mulDivAssets(assetsTotal, shares state.XRPLNumber, mode s
 func (e shareExchange) number(amount state.Amount) state.XRPLNumber {
 	return state.NewNumberContext(e.assetsTotal.MantissaScale(), true).FromAmount(amount, state.RoundToNearest)
 }
+
+// isDustExit lets a holder burn its whole balance for nothing, or two such holders could never empty the vault.
+func isDustExit(view tx.ReadOnlyLedgerView, vd *vaultData, exchange shareExchange, holderID [20]byte, shares uint64) bool {
+	exchange = exchange.waiveLoss()
+	burned := state.NewXRPLNumberScaled(int64(shares), 0, exchange.shareTotal.MantissaScale(), state.RoundToNearest)
+	if !exchange.exact || exchange.assetsTotal.IsZero() || burned.Equal(exchange.shareTotal) {
+		return false
+	}
+	return holderMPTBalance(view, vd.ShareMPTID, holderID) == shares && exchange.sharesToAssetsWithdraw(burned).IsZero()
+}

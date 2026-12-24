@@ -131,6 +131,19 @@ func debitIsNonZeroDust(total, amount state.XRPLNumber, asset tx.Asset) bool {
 	return after.Compare(before) == 0
 }
 
+// checkDebitNotDust refuses a non-zero debit too small to change the vault balance it is taken from.
+func checkDebitNotDust(vd *vaultData, exchange shareExchange, available, amount state.XRPLNumber) (result ter.Result) {
+	defer recoverVaultNumberOverflow(&result)
+	balance := exchange.assetsTotal
+	if vd.LEVersion == VaultVersionFixedPrecision {
+		balance = available
+	}
+	if debitIsNonZeroDust(balance, amount, exchange.asset) {
+		return ter.TecPRECISION_LOSS
+	}
+	return ter.TesSUCCESS
+}
+
 func recoverVaultNumberOverflow(result *ter.Result) {
 	if value := recover(); value != nil {
 		message, _ := value.(string)
