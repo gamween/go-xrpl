@@ -255,11 +255,12 @@ func (l *LoanPay) Apply(ctx *tx.ApplyContext) ter.Result {
 		}
 	}
 
-	// Reverse any impairment before applying the payment.
+	// With the fix, a fixed-precision loan stays impaired until the payment shows whether it is still late.
 	wasImpaired := loan.Flags&LsfLoanImpaired != 0
-	var lossReversed lmath.N
-	if wasImpaired {
-		lossReversed = loanVaultExposureForRules(vinfo, loan, ctx.Rules())
+	impairedDuringPayment := wasImpaired && fixV12 && fixedPrecision
+	lossReleased := lmath.NumScaled(0, 0, lendingNumberScale(ctx.Rules()))
+	if wasImpaired && !impairedDuringPayment {
+		lossReleased = loanVaultExposureForRules(vinfo, loan, ctx.Rules())
 		if r := reverseImpairment(ctx, loan, vinfo, vaultScale); r != ter.TesSUCCESS {
 			return r
 		}
@@ -272,19 +273,32 @@ func (l *LoanPay) Apply(ctx *tx.ApplyContext) ter.Result {
 	}
 
 	acc := loanToAccount(loan, ctx.Rules())
+	acc.FixedPrecision = fixedPrecision
+	amount := amountToLendNumForRules(l.Amount, ctx.Rules())
 	parts, t := lmath.LoanMakePayment(
 		mathRules(ctx.Rules()),
 		mAsset,
 		ctx.Config.ParentCloseTime,
 		acc,
 		uint32(b.ManagementFeeRate),
-		amountToLendNumForRules(l.Amount, ctx.Rules()),
+		amount,
 		l.paymentType(),
 	)
 	if t != ter.TesSUCCESS {
 		return t
 	}
 	accountToLoan(loan, acc)
+	if impairedDuringPayment {
+		lossReleased = parts.PrincipalPaid
+		stillLate := loan.PaymentRemaining != 0 &&
+			lmath.IsPaymentLate(ctx.Config.ParentCloseTime, loan.NextPaymentDueDate, ctx.Rules().Enabled(amendment.FeatureFixCleanup3_4_0))
+		if !stillLate {
+			lossReleased = lossReleased.Add(loanVaultExposureForRules(vinfo, loan, ctx.Rules()))
+			if r := reverseImpairment(ctx, loan, vinfo, vaultScale); r != ter.TesSUCCESS {
+				return ter.TecINTERNAL
+			}
+		}
+	}
 	scheduledInterestDelta := lmath.NumScaled(0, 0, lendingNumberScale(ctx.Rules()))
 	if fixedPrecision {
 		scheduledInterestAfter := number(loan.TotalValueOutstanding).
@@ -306,17 +320,28 @@ func (l *LoanPay) Apply(ctx *tx.ApplyContext) ter.Result {
 	accountingDeltas := loanPaymentDeltas(vinfo, parts)
 	rawToVault := parts.PrincipalPaid.Add(parts.InterestPaid)
 	toVaultRounded := rawToVault
+	lateCreditRoundedUp := false
 	if fixedPrecision {
-		toVaultRounded = vault.CreditToPosteriorVaultScale(vinfo, rawToVault, ctx.Rules())
+		toVaultRounded = vault.CreditToPosteriorVaultScale(vinfo, rawToVault, state.RoundDownward, ctx.Rules())
+		// A late loan takes one instalment at a time, so a credit below the vault's grid is raised to one unit.
+		lateCreditRoundedUp = fixV12 && l.paymentType() == lmath.PaymentLate && toVaultRounded.IsZero() && rawToVault.Signum() > 0
+		if lateCreditRoundedUp {
+			toVaultRounded = vault.CreditToPosteriorVaultScale(vinfo, rawToVault, state.RoundUpward, ctx.Rules())
+		}
 	} else {
 		toVaultRounded = lmath.RoundAssetDownward(mAsset, rawToVault, vaultScale)
 	}
-	if fixedPrecision && toVaultRounded.Signum() == 0 && loan.PaymentRemaining != 0 {
+	// A fee-only instalment owes the vault nothing, so there is no credit to lose.
+	feeOnly := fixV12 && rawToVault.IsZero() && parts.FeePaid.Signum() > 0
+	if fixedPrecision && toVaultRounded.IsZero() && loan.PaymentRemaining != 0 && !feeOnly {
 		return ter.TecPRECISION_LOSS
 	}
 	toBroker := parts.FeePaid
 	if fixedPrecision && !sendFeeToOwner {
 		toBroker = creditToPosteriorBrokerCoverScale(vinfo, b, parts.FeePaid, ctx.Rules())
+	}
+	if lateCreditRoundedUp && toVaultRounded.Add(toBroker).Cmp(amount) > 0 {
+		return ter.TecINSUFFICIENT_PAYMENT
 	}
 
 	adjustBrokerDebtTotalForVault(b, vinfo, accountingDeltas.debtTotal.Negate(), vaultScale, ctx.Rules())
@@ -329,27 +354,29 @@ func (l *LoanPay) Apply(ctx *tx.ApplyContext) ter.Result {
 	}
 
 	if fixedPrecision {
-		lossDelta := lmath.NumScaled(0, 0, lendingNumberScale(ctx.Rules()))
-		if wasImpaired {
-			lossDelta = lossReversed.Negate()
-		}
 		if r := vault.UpdateVaultFixedBalances(
 			ctx,
 			vaultKey,
 			toVaultRounded,
 			parts.PrincipalPaid.Negate(),
-			lossDelta,
+			lossReleased.Negate(),
 			scheduledInterestDelta,
 		); r != ter.TesSUCCESS {
 			return r
 		}
 	} else {
-		if r := creditLoanPayment(vinfo, toVaultRounded, accountingDeltas.assetsTotal, ctx.Rules()); r != ter.TesSUCCESS {
-			return r
+		if !feeOnly {
+			if r := creditLoanPayment(vinfo, toVaultRounded, accountingDeltas.assetsTotal, ctx.Rules()); r != ter.TesSUCCESS {
+				return r
+			}
 		}
 		if r := vault.UpdateVaultTotals(ctx, vaultKey, vinfo.AssetsTotal, vinfo.AssetsAvailable, vinfo.LossUnrealized); r != ter.TesSUCCESS {
 			return r
 		}
+	}
+
+	if toVaultRounded.IsZero() && (toBroker.IsZero() || brokerPayee == accountID) {
+		return ter.TesSUCCESS
 	}
 
 	// Auth + holdings for the receivers, then move the funds.
@@ -415,9 +442,7 @@ func creditLoanPayment(v *vault.VaultLending, paid, totalDelta lmath.N, rules *a
 	return ter.TesSUCCESS
 }
 
-// reverseImpairment clears an impaired loan's unrealized loss from the vault and
-// clears the flag, restoring the normal payment schedule (rippled unimpairLoan,
-// invoked at the top of LoanPay::doApply).
+// reverseImpairment clears a loan's impairment and takes its unrealized loss off the vault (rippled unimpairLoan).
 func reverseImpairment(ctx *tx.ApplyContext, loan *loanData, v *vault.VaultLending, vaultScale int) ter.Result {
 	asset := mathAsset(v.Asset)
 	loss := loanVaultExposureForRules(v, loan, ctx.Rules())

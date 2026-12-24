@@ -75,8 +75,8 @@ func TestStepRoundingOfFeesAndCharges(t *testing.T) {
 		{
 			"late payment interest",
 			func(rules Rules) N {
-				late, _ := computeLatePayment(rules, mpt, 7*86_400, num(365, 0), 0,
-					ExtendedPaymentComponents{}, 100_000, 0, num(0, 0), num(365, 0), 0)
+				loan := &LoanAccount{PrincipalOutstanding: num(365, 0), LateInterestRate: 100_000, LatePaymentFee: num(0, 0)}
+				late, _ := computeLatePayment(rules, mpt, 7*86_400, loan, ExtendedPaymentComponents{}, num(365, 0), 0)
 				return late.UntrackedInterest
 			},
 			num(7, 0), num(7, 0),

@@ -46,27 +46,36 @@ func TestSoleHolderEmptiesVaultGrownByLateInterest(t *testing.T) {
 	clawback := func(f *vaultLoanFixture, holder *jtx.Account) tx.Transaction {
 		return vault.NewVaultClawback(f.issuer.Address, f.vaultID, holder.Address)
 	}
-	const higher, lower = int64(8_999_999_999_999_919), int64(8_999_999_999_999_914)
+	const higher, lower = int64(8_999_999_999_999_942), int64(8_999_999_999_999_916)
+	const higherTotal, lowerTotal = "1367945414764070474", "1367945414764066518"
+	const (
+		neverFixed = iota
+		fixedBeforeExit
+		fixedFromTheLoan
+	)
 	for _, tc := range []struct {
-		name       string
-		deposit    int64
-		total      string
-		exit       func(*vaultLoanFixture, *jtx.Account) tx.Transaction
-		withoutFix bool
-		want       ter.Result
+		name    string
+		deposit int64
+		total   string
+		exit    func(*vaultLoanFixture, *jtx.Account) tx.Transaction
+		fix     int
+		want    ter.Result
 	}{
-		{"withdraw", higher, "1367945845700139971", withdraw, false, ter.TesSUCCESS},
-		{"clawback", higher, "1367945845700139971", clawback, false, ter.TesSUCCESS},
-		{"clawback of a lower total", lower, "1367945845700139212", clawback, false, ter.TesSUCCESS},
-		{"withdraw without fixLendingProtocolV1_2", higher, "1367945845700140041", withdraw, true, ter.TecINSUFFICIENT_FUNDS},
-		{"clawback without fixLendingProtocolV1_2", higher, "1367945845700140041", clawback, true, ter.TecINTERNAL},
-		{"clawback of a lower total without fixLendingProtocolV1_2", lower, "1367945845700139282", clawback, true, ter.TecINVARIANT_FAILED},
+		{"withdraw", higher, higherTotal, withdraw, fixedBeforeExit, ter.TesSUCCESS},
+		{"clawback", higher, higherTotal, clawback, fixedBeforeExit, ter.TesSUCCESS},
+		{"clawback of a lower total", lower, lowerTotal, clawback, fixedBeforeExit, ter.TesSUCCESS},
+		{"withdraw with fixLendingProtocolV1_2 from the loan", higher, "27000198344748759", withdraw, fixedFromTheLoan, ter.TesSUCCESS},
+		{"clawback with fixLendingProtocolV1_2 from the loan", higher, "27000198344748759", clawback, fixedFromTheLoan, ter.TesSUCCESS},
+		{"clawback of a lower total with fixLendingProtocolV1_2 from the loan", lower, "27000198344748681", clawback, fixedFromTheLoan, ter.TesSUCCESS},
+		{"withdraw without fixLendingProtocolV1_2", higher, higherTotal, withdraw, neverFixed, ter.TecINSUFFICIENT_FUNDS},
+		{"clawback without fixLendingProtocolV1_2", higher, higherTotal, clawback, neverFixed, ter.TecINTERNAL},
+		{"clawback of a lower total without fixLendingProtocolV1_2", lower, lowerTotal, clawback, neverFixed, ter.TecINVARIANT_FAILED},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const installments, twoYears = uint32(150), uint32(2 * 365 * 24 * 60 * 60)
 			f := newVaultLoanFixture(t, vaultLoanScenario{
 				version: vault.VaultVersionFixedPrecision, kind: "MPT",
-				deposits: []int64{tc.deposit}, withoutFix: tc.withoutFix,
+				deposits: []int64{tc.deposit}, withoutFix: tc.fix != fixedFromTheLoan,
 				terms: func(loan *lending.LoanSet) {
 					interval, payments, lateRate := uint32(60), installments, uint32(100_000)
 					loan.PaymentInterval, loan.PaymentTotal, loan.LateInterestRate = &interval, &payments, &lateRate
@@ -75,7 +84,7 @@ func TestSoleHolderEmptiesVaultGrownByLateInterest(t *testing.T) {
 			f.fund(f.borrower, 2_000_000_000_000_000_000)
 			start, ok := decodeLendingEntry(t, f.env, f.loanKey)["StartDate"].(uint32)
 			require.True(t, ok)
-			f.env.CloseToParentCloseTime(start + twoYears + 30)
+			f.env.CloseToParentCloseTime(start + twoYears + 10)
 			for range installments {
 				f.payLoan(f.amount(30_000_000_000_000_000, 0), lending.TfLoanLatePayment)
 				f.env.Close()
@@ -84,6 +93,7 @@ func TestSoleHolderEmptiesVaultGrownByLateInterest(t *testing.T) {
 			require.Equal(t, uint64(tc.deposit), f.shares(holder))
 			require.Equal(t, tc.total, f.assetsTotal())
 
+			setLendingV12(f.env, tc.fix != neverFixed)
 			require.Equal(t, tc.want.String(), f.env.Submit(tc.exit(f, holder)).Code)
 			wantTotal, wantShares := "0", uint64(0)
 			if tc.want != ter.TesSUCCESS {

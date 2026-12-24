@@ -133,14 +133,12 @@ func CreditToPosteriorScale(v *VaultLending, reference, raw state.XRPLNumber, mo
 	return rounded.AddRounded(reference.Negate(), mode).RoundToAssetScale(false, state.MinExponent, mode)
 }
 
-// CreditToPosteriorVaultScale floors an inflow so the stored available balance
-// remains on the posterior asset grid. It returns an effective amount that may
-// be smaller than raw by a sub-ULP remainder.
-func CreditToPosteriorVaultScale(v *VaultLending, raw state.XRPLNumber, rules *amendment.Rules) state.XRPLNumber {
+// CreditToPosteriorVaultScale rounds an inflow under mode to the grid of the available balance it leaves.
+func CreditToPosteriorVaultScale(v *VaultLending, raw state.XRPLNumber, mode state.RoundingMode, rules *amendment.Rules) state.XRPLNumber {
 	if v == nil || !v.FixedPrecision() {
 		return raw
 	}
-	return CreditToPosteriorScale(v, mustVaultNumber(v.AssetsAvailable, rules), raw, state.RoundDownward, rules)
+	return CreditToPosteriorScale(v, mustVaultNumber(v.AssetsAvailable, rules), raw, mode, rules)
 }
 
 // RoundToPosteriorVaultScale rounds a vault cash amount at the scale selected
