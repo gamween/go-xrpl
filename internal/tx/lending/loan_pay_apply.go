@@ -273,13 +273,14 @@ func (l *LoanPay) Apply(ctx *tx.ApplyContext) ter.Result {
 	}
 
 	acc := loanToAccount(loan, ctx.Rules())
+	amount := amountToLendNumForRules(l.Amount, ctx.Rules())
 	parts, t := lmath.LoanMakePayment(
 		mathRules(ctx.Rules()),
 		mAsset,
 		ctx.Config.ParentCloseTime,
 		acc,
 		uint32(b.ManagementFeeRate),
-		amountToLendNumForRules(l.Amount, ctx.Rules()),
+		amount,
 		l.paymentType(),
 	)
 	if t != ter.TesSUCCESS {
@@ -318,8 +319,14 @@ func (l *LoanPay) Apply(ctx *tx.ApplyContext) ter.Result {
 	accountingDeltas := loanPaymentDeltas(vinfo, parts)
 	rawToVault := parts.PrincipalPaid.Add(parts.InterestPaid)
 	toVaultRounded := rawToVault
+	lateCreditRoundedUp := false
 	if fixedPrecision {
 		toVaultRounded = vault.CreditToPosteriorVaultScale(vinfo, rawToVault, state.RoundDownward, ctx.Rules())
+		// A late loan takes one instalment at a time, so a credit below the vault's grid is raised to one unit.
+		lateCreditRoundedUp = fixV12 && l.paymentType() == lmath.PaymentLate && toVaultRounded.IsZero() && rawToVault.Signum() > 0
+		if lateCreditRoundedUp {
+			toVaultRounded = vault.CreditToPosteriorVaultScale(vinfo, rawToVault, state.RoundUpward, ctx.Rules())
+		}
 	} else {
 		toVaultRounded = lmath.RoundAssetDownward(mAsset, rawToVault, vaultScale)
 	}
@@ -329,6 +336,9 @@ func (l *LoanPay) Apply(ctx *tx.ApplyContext) ter.Result {
 	toBroker := parts.FeePaid
 	if fixedPrecision && !sendFeeToOwner {
 		toBroker = creditToPosteriorBrokerCoverScale(vinfo, b, parts.FeePaid, ctx.Rules())
+	}
+	if lateCreditRoundedUp && toVaultRounded.Add(toBroker).Cmp(amount) > 0 {
+		return ter.TecINSUFFICIENT_PAYMENT
 	}
 
 	adjustBrokerDebtTotalForVault(b, vinfo, accountingDeltas.debtTotal.Negate(), vaultScale, ctx.Rules())
