@@ -1,7 +1,6 @@
 package lending_test
 
 import (
-	"encoding/hex"
 	"testing"
 
 	jtx "github.com/LeJamon/go-xrpl/internal/testing"
@@ -16,11 +15,11 @@ func TestVaultDepositChargeAtFractionalSharePrice(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		withoutFix bool
-		charged    uint64
+		left       string
 		total      string
 	}{
-		{"rounded up with fixLendingProtocolV1_2", false, 5, "3005"},
-		{"rounded to nearest without fixLendingProtocolV1_2", true, 4, "3004"},
+		{"rounded up with fixLendingProtocolV1_2", false, "0", "3005"},
+		{"rounded to nearest without fixLendingProtocolV1_2", true, "1", "3004"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newVaultLoanFixture(t, vaultLoanScenario{
@@ -35,9 +34,7 @@ func TestVaultDepositChargeAtFractionalSharePrice(t *testing.T) {
 			jtx.RequireTxSuccess(t, f.env.Submit(vault.NewVaultDeposit(depositor.Address, f.vaultID, f.amount(5, 0))))
 			require.Equal(t, uint64(4_006), f.shares(depositor))
 			require.Equal(t, tc.total, f.assetsTotal())
-			raw, err := hex.DecodeString(f.asset.MPTIssuanceID)
-			require.NoError(t, err)
-			require.Equal(t, 5-tc.charged, f.tokens([24]byte(raw), depositor))
+			require.Equal(t, tc.left, f.balance(depositor).String())
 		})
 	}
 }

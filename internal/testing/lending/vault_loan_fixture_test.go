@@ -195,10 +195,31 @@ func (f *vaultLoanFixture) lend(principal int64, s vaultLoanScenario) {
 
 func (f *vaultLoanFixture) defaultLoan() {
 	f.t.Helper()
+	f.closePastDue(vaultLoanGrace + 1)
+	f.manageLoan(lending.TfLoanDefault)
+}
+
+func (f *vaultLoanFixture) impairLoan() {
+	f.t.Helper()
+	f.closePastDue(1)
+	f.manageLoan(lending.TfLoanImpair)
+}
+
+func (f *vaultLoanFixture) defaultImpairedLoan() {
+	f.t.Helper()
+	f.env.CloseToParentCloseTime(f.env.NowRipple() + vaultLoanGrace + 1)
+	f.manageLoan(lending.TfLoanDefault)
+}
+
+func (f *vaultLoanFixture) closePastDue(late uint32) {
+	f.t.Helper()
 	due, ok := decodeLendingEntry(f.t, f.env, f.loanKey)["NextPaymentDueDate"].(uint32)
 	require.True(f.t, ok)
-	f.env.CloseToParentCloseTime(due + vaultLoanGrace + 1)
-	flags := lending.TfLoanDefault
+	f.env.CloseToParentCloseTime(due + late)
+}
+
+func (f *vaultLoanFixture) manageLoan(flags uint32) {
+	f.t.Helper()
 	manage := lending.NewLoanManage(f.owner.Address, f.loanID())
 	manage.Common.Flags = &flags
 	jtx.RequireTxSuccess(f.t, f.env.Submit(manage))
@@ -227,6 +248,25 @@ func (f *vaultLoanFixture) payLoan(amount tx.Amount, flags uint32) {
 	jtx.RequireTxSuccess(f.t, f.env.Submit(pay))
 }
 
+func (f *vaultLoanFixture) deleteLoan() {
+	f.t.Helper()
+	jtx.RequireTxSuccess(f.t, f.env.Submit(lending.NewLoanDelete(f.owner.Address, f.loanID())))
+}
+
+func (f *vaultLoanFixture) deleteEmptyVault() {
+	f.t.Helper()
+	jtx.RequireTxSuccess(f.t, f.env.Submit(lending.NewLoanBrokerDelete(f.owner.Address, f.brokerID)))
+	jtx.RequireTxSuccess(f.t, f.env.Submit(vault.NewVaultDelete(f.owner.Address, f.vaultID)))
+	require.False(f.t, f.env.LedgerEntryExists(f.vaultKey))
+}
+
+func (f *vaultLoanFixture) reachRedemption() {
+	f.t.Helper()
+	if f.redemption != 0 {
+		f.env.CloseToParentCloseTime(f.redemption + 1)
+	}
+}
+
 func (f *vaultLoanFixture) shareAmount(shares uint64) tx.Amount {
 	f.t.Helper()
 	id := f.vault().ShareMPTID
@@ -236,6 +276,33 @@ func (f *vaultLoanFixture) shareAmount(shares uint64) tx.Amount {
 func (f *vaultLoanFixture) shares(holder *jtx.Account) uint64 {
 	f.t.Helper()
 	return f.tokens(f.vault().ShareMPTID, holder)
+}
+
+func (f *vaultLoanFixture) balance(account *jtx.Account) state.XRPLNumber {
+	f.t.Helper()
+	var amount tx.Amount
+	switch {
+	case f.asset.IsMPT():
+		raw, err := hex.DecodeString(f.asset.MPTIssuanceID)
+		require.NoError(f.t, err)
+		amount = f.amount(int64(f.tokens([24]byte(raw), account)), 0)
+	case f.asset.IsNative():
+		amount = f.amount(int64(f.env.Balance(account)), 0)
+	default:
+		amount = *f.env.IOUBalance(account, f.issuer, f.asset.Currency)
+	}
+	return tx.NumberContextForRules(f.env.Rules()).FromAmount(amount, state.RoundToNearest)
+}
+
+func (f *vaultLoanFixture) submitPaying(holder *jtx.Account, transaction tx.Transaction) (code, paid string) {
+	f.t.Helper()
+	before := f.balance(holder)
+	result := f.env.Submit(transaction)
+	change := f.balance(holder).Sub(before)
+	if f.asset.IsNative() {
+		change = change.Add(state.NewXRPLNumber(int64(f.env.BaseFee()), 0))
+	}
+	return result.Code, change.String()
 }
 
 func (f *vaultLoanFixture) tokens(issuanceID [24]byte, holder *jtx.Account) uint64 {
