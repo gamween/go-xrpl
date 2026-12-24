@@ -716,7 +716,7 @@ func (c *vvChecker) finalizeCreate(afterVault vvVault, updatedShares vvShares) s
 		if !afterVault.hasSubscriptionDate || !afterVault.hasRedemptionDate {
 			return "closed-ended vault must have SubscriptionDate and RedemptionDate"
 		}
-		if !vault.IsValidClosedEndedGap(afterVault.subscriptionDate, afterVault.redemptionDate) {
+		if !vault.IsValidClosedEndedGap(c.rules, afterVault.subscriptionDate, afterVault.redemptionDate) {
 			return "closed-ended vault RedemptionDate - SubscriptionDate must be within [MIN_INVESTMENT_PERIOD, MAX_INVESTMENT_PERIOD)"
 		}
 	}

@@ -135,11 +135,9 @@ func (l *LoanSet) Preclaim(view tx.ReadOnlyLedgerView, config tx.EngineConfig) t
 		case vault.VaultPhaseRedemption:
 			return ter.TecEXPIRED
 		case vault.VaultPhaseInvestment:
-			if vinfo.RedemptionDate != nil {
-				finalPayment := uint64(now) + uint64(interval)*uint64(total)
-				if finalPayment+vault.LoanRedemptionBuffer > uint64(*vinfo.RedemptionDate) {
-					return ter.TecNO_PERMISSION
-				}
+			if vinfo.RedemptionDate != nil &&
+				!vault.IsValidClosedEndedLoanSchedule(rules, now, interval, total, grace, *vinfo.RedemptionDate) {
+				return ter.TecNO_PERMISSION
 			}
 		}
 	}

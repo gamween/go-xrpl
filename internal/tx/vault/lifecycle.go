@@ -1,5 +1,7 @@
 package vault
 
+import "github.com/LeJamon/go-xrpl/amendment"
+
 const (
 	VaultKindOpenEnded   uint8 = 0
 	VaultKindClosedEnded uint8 = 1
@@ -17,22 +19,44 @@ const (
 )
 
 const (
-	minClosedEndedInvestmentPeriod uint64 = 180
-	maxClosedEndedInvestmentPeriod uint64 = 946_708_560
-	// LoanRedemptionBuffer is the minimum interval between a loan's final
-	// scheduled payment and a closed-ended vault's redemption date.
-	LoanRedemptionBuffer uint64 = 60
+	legacyMinClosedEndedInvestmentPeriod uint64 = 180
+	minClosedEndedInvestmentPeriod       uint64 = 481
+	maxClosedEndedInvestmentPeriod       uint64 = 946_708_560
+
+	// legacyLoanRedemptionBuffer runs from a loan's final due date,
+	// loanRedemptionBuffer from the end of its final grace period.
+	legacyLoanRedemptionBuffer uint64 = 60
+	loanRedemptionBuffer       uint64 = 121
 )
 
 // IsValidClosedEndedGap reports whether the redemption date is in the allowed
 // half-open interval after the subscription date. The subtraction is widened
 // before it is performed so uint32 wraparound cannot make an invalid gap pass.
-func IsValidClosedEndedGap(subscriptionDate, redemptionDate uint32) bool {
+// Nil rules select the minimum that applies without fixLendingProtocolV1_2.
+func IsValidClosedEndedGap(rules *amendment.Rules, subscriptionDate, redemptionDate uint32) bool {
 	if redemptionDate < subscriptionDate {
 		return false
 	}
 	gap := uint64(redemptionDate) - uint64(subscriptionDate)
-	return gap >= minClosedEndedInvestmentPeriod && gap < maxClosedEndedInvestmentPeriod
+	minimum := legacyMinClosedEndedInvestmentPeriod
+	if rules != nil && rules.Enabled(amendment.FeatureFixLendingProtocolV1_2) {
+		minimum = minClosedEndedInvestmentPeriod
+	}
+	return gap >= minimum && gap < maxClosedEndedInvestmentPeriod
+}
+
+// IsValidClosedEndedLoanSchedule reports whether a loan ends early enough before the vault's redemption date.
+func IsValidClosedEndedLoanSchedule(rules *amendment.Rules, startDate, paymentInterval, paymentTotal, gracePeriod, redemptionDate uint32) bool {
+	finalDueDate := uint64(startDate) + uint64(paymentInterval)*uint64(paymentTotal)
+	if finalDueDate > uint64(redemptionDate) {
+		return false
+	}
+	// Adding the buffer to finalDueDate could wrap.
+	timeToRedemption := uint64(redemptionDate) - finalDueDate
+	if rules == nil || !rules.Enabled(amendment.FeatureFixLendingProtocolV1_2) {
+		return timeToRedemption >= legacyLoanRedemptionBuffer
+	}
+	return timeToRedemption >= uint64(gracePeriod)+loanRedemptionBuffer
 }
 
 // GetVaultPhase derives the phase from persisted lifecycle fields. Legacy and

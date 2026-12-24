@@ -13,26 +13,31 @@ import (
 
 func TestClosedEndedGapBoundaries(t *testing.T) {
 	const subscription uint32 = 100
+	fixV12 := amendment.NewRules([][32]byte{amendment.FeatureFixLendingProtocolV1_2})
 	cases := []struct {
 		name       string
+		rules      *amendment.Rules
 		redemption uint32
 		wantValid  bool
 	}{
 		{name: "below minimum", redemption: subscription + 179},
 		{name: "minimum", redemption: subscription + 180, wantValid: true},
+		{name: "legacy minimum with the fix", rules: fixV12, redemption: subscription + 180},
+		{name: "below minimum with the fix", rules: fixV12, redemption: subscription + 480},
+		{name: "minimum with the fix", rules: fixV12, redemption: subscription + 481, wantValid: true},
 		{name: "maximum minus one", redemption: subscription + 946_708_559, wantValid: true},
 		{name: "maximum", redemption: subscription + 946_708_560},
 		{name: "reverse dates", redemption: subscription - 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := IsValidClosedEndedGap(subscription, tc.redemption); got != tc.wantValid {
+			if got := IsValidClosedEndedGap(tc.rules, subscription, tc.redemption); got != tc.wantValid {
 				t.Fatalf("IsValidClosedEndedGap(%d, %d) = %v, want %v", subscription, tc.redemption, got, tc.wantValid)
 			}
 		})
 	}
 
-	if !IsValidClosedEndedGap(^uint32(0)-180, ^uint32(0)) {
+	if !IsValidClosedEndedGap(nil, ^uint32(0)-180, ^uint32(0)) {
 		t.Fatal("valid gap near uint32 maximum was rejected")
 	}
 }

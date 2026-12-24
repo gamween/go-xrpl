@@ -66,6 +66,36 @@ func TestVaultCreateClosedEndedDateBoundaries(t *testing.T) {
 	}
 }
 
+func TestVaultCreateClosedEndedMinimumGap(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fix  bool
+		gap  uint32
+		want string
+	}{
+		{name: "without fix at 180s", gap: 180, want: jtx.TesSUCCESS},
+		{name: "without fix at 179s", gap: 179, want: jtx.TemMALFORMED},
+		{name: "with fix at 180s", fix: true, gap: 180, want: jtx.TemMALFORMED},
+		{name: "with fix at 480s", fix: true, gap: 480, want: jtx.TemMALFORMED},
+		{name: "with fix at 481s", fix: true, gap: 481, want: jtx.TesSUCCESS},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newVaultEnvWith(t, map[string]bool{"LendingProtocolV1_1": true, "fixLendingProtocolV1_2": tc.fix})
+			owner := jtx.NewAccount("owner")
+			env.Fund(owner)
+			kind := vault.VaultKindClosedEnded
+			subscription := env.NowRipple() + 60
+			redemption := subscription + tc.gap
+			create := vault.NewVaultCreate(owner.Address, tx.Asset{Currency: "XRP"})
+			create.Common.Fee = createFee
+			create.VaultKind = &kind
+			create.SubscriptionDate = &subscription
+			create.RedemptionDate = &redemption
+			require.Equal(t, tc.want, env.Submit(create).Code)
+		})
+	}
+}
+
 func TestVaultClosedEndedDepositWithdrawPhases(t *testing.T) {
 	env := newVaultEnv(t)
 	env.EnableFeature("LendingProtocolV1_1")

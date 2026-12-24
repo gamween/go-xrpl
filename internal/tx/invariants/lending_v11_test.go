@@ -261,3 +261,53 @@ func TestValidLoan_RedemptionScheduleRunsBeforeLendingGate(t *testing.T) {
 func hexEncode32(id [32]byte) string {
 	return strings.ToUpper(hex.EncodeToString(id[:]))
 }
+
+func TestValidLoan_RedemptionScheduleBound(t *testing.T) {
+	const (
+		interval   uint32 = 60
+		payments   uint32 = 3
+		grace      uint32 = 600
+		maxField          = ^uint32(0)
+		redemption uint32 = 10_000
+	)
+	var brokerID, vaultID [32]byte
+	for i := range brokerID {
+		brokerID[i] = 0x11
+		vaultID[i] = 0x22
+	}
+	redemptionDate := redemption
+	view := mapView{data: map[[32]byte][]byte{
+		keylet.LoanBrokerByID(brokerID).Key: mustEncode(t, loanBrokerInvariantMap(0, "0")),
+		keylet.VaultByID(vaultID).Key:       mustEncode(t, loanScheduleVaultMap(&redemptionDate)),
+	}}
+	dueBefore := func(gap uint32) [4]uint32 {
+		return [4]uint32{redemption - gap - interval*payments, interval, payments, grace}
+	}
+	legacy := amendment.EmptyRules()
+	fixV12 := amendment.NewRules([][32]byte{amendment.FeatureFixLendingProtocolV1_2})
+	for _, tc := range []struct {
+		name     string
+		rules    *amendment.Rules
+		schedule [4]uint32
+		bad      bool
+	}{
+		{name: "grace period ends inside the buffer", rules: fixV12, schedule: dueBefore(grace + 120), bad: true},
+		{name: "grace period ends at the buffer", rules: fixV12, schedule: dueBefore(grace + 121)},
+		{name: "legacy due date inside the buffer", rules: legacy, schedule: dueBefore(59), bad: true},
+		{name: "legacy grace period is ignored", rules: legacy, schedule: dueBefore(60)},
+		{name: "schedule too long for 64 bits", rules: fixV12, schedule: [4]uint32{maxField, maxField, maxField, maxField}, bad: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fields := loanInvariantMap(0, tc.schedule[2])
+			fields["StartDate"], fields["PaymentInterval"], fields["GracePeriod"] = tc.schedule[0], tc.schedule[1], tc.schedule[3]
+			loan := InvariantEntry{EntryType: entry.TypeLoan, After: mustEncode(t, fields)}
+			violation := checkValidLoanForTx(vvTx{txType: protocol.TxTypeLoanSet}, TesSUCCESS, []InvariantEntry{loan}, view, tc.rules)
+			if tc.bad != (violation != nil) {
+				t.Fatalf("schedule violation = %v, want bad=%v", violation, tc.bad)
+			}
+			if tc.bad && !strings.Contains(violation.Message, "too close to RedemptionDate") {
+				t.Fatalf("violation = %q, want a schedule failure", violation.Message)
+			}
+		})
+	}
+}

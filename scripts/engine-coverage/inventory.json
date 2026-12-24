@@ -12862,6 +12862,7 @@
         "GetFlagsMask",
         "Preclaim",
         "PreflightRules",
+        "PreflightWithRules",
         "RequiredAmendments",
         "Validate"
       ],
@@ -12880,38 +12881,45 @@
             "symbol": "VaultCreate.Validate"
           }
         ],
+        "PreflightWithRules": [
+          {
+            "path": "internal/tx/vault/vault_create.go",
+            "line": 95,
+            "symbol": "VaultCreate.PreflightWithRules"
+          }
+        ],
         "PreflightRules": [
           {
             "path": "internal/tx/vault/vault_create.go",
-            "line": 174,
+            "line": 186,
             "symbol": "VaultCreate.PreflightRules"
           }
         ],
         "RequiredAmendments": [
           {
             "path": "internal/tx/vault/vault_create.go",
-            "line": 201,
+            "line": 213,
             "symbol": "VaultCreate.RequiredAmendments"
           }
         ],
         "CheckExtraFeatures": [
           {
             "path": "internal/tx/vault/vault_create.go",
-            "line": 248,
+            "line": 260,
             "symbol": "VaultCreate.CheckExtraFeatures"
           }
         ],
         "Preclaim": [
           {
             "path": "internal/tx/vault/vault_create.go",
-            "line": 259,
+            "line": 271,
             "symbol": "VaultCreate.Preclaim"
           }
         ],
         "Apply": [
           {
             "path": "internal/tx/vault/vault_create.go",
-            "line": 324,
+            "line": 336,
             "symbol": "VaultCreate.Apply"
           }
         ]
@@ -12922,6 +12930,7 @@
           "common": true,
           "typed": [
             "PreflightRules",
+            "PreflightWithRules",
             "CheckExtraFeatures"
           ]
         },
@@ -13191,7 +13200,7 @@
           "tests": [
             {
               "name": "TestVaultSetRejectsImmutableLifecycleFields",
-              "line": 231
+              "line": 236
             }
           ],
           "kind": "Go source reference; execution is tracked separately"
@@ -15376,7 +15385,7 @@
         "Apply": [
           {
             "path": "internal/tx/lending/loan_set_apply.go",
-            "line": 194,
+            "line": 192,
             "symbol": "LoanSet.Apply"
           }
         ]
@@ -15450,6 +15459,10 @@
             {
               "name": "TestValidLoan_LendingDisabledStillChecksLiveness",
               "line": 148
+            },
+            {
+              "name": "TestValidLoan_RedemptionScheduleBound",
+              "line": 304
             },
             {
               "name": "TestValidLoan_RedemptionScheduleRunsBeforeLendingGate",

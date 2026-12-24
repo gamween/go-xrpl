@@ -88,6 +88,18 @@ func (v *VaultCreate) GetFlagsMask(rules *amendment.Rules) uint32 {
 }
 
 func (v *VaultCreate) Validate() error {
+	return v.validate(nil)
+}
+
+// PreflightWithRules validates the transaction using the active amendments.
+func (v *VaultCreate) PreflightWithRules(rules *amendment.Rules) error {
+	if err := v.validate(rules); err != nil {
+		return err
+	}
+	return v.PreflightRules(rules)
+}
+
+func (v *VaultCreate) validate(rules *amendment.Rules) error {
 	if err := v.BaseTx.Validate(); err != nil {
 		return err
 	}
@@ -162,7 +174,7 @@ func (v *VaultCreate) Validate() error {
 		}
 	}
 
-	return v.validateLifecycle()
+	return v.validateLifecycle(rules)
 }
 
 // isNativeAsset reports whether a is the native XRP asset.
@@ -222,7 +234,7 @@ func (v *VaultCreate) vaultKindValue() uint8 {
 	return VaultKindOpenEnded
 }
 
-func (v *VaultCreate) validateLifecycle() error {
+func (v *VaultCreate) validateLifecycle(rules *amendment.Rules) error {
 	kind := v.vaultKindValue()
 	if kind != VaultKindOpenEnded && kind != VaultKindClosedEnded {
 		return ErrVaultKindInvalid
@@ -238,7 +250,7 @@ func (v *VaultCreate) validateLifecycle() error {
 	if !subscriptionPresent || !redemptionPresent || v.SubscriptionDate == nil || v.RedemptionDate == nil {
 		return ErrVaultDatesRequired
 	}
-	if !IsValidClosedEndedGap(*v.SubscriptionDate, *v.RedemptionDate) {
+	if !IsValidClosedEndedGap(rules, *v.SubscriptionDate, *v.RedemptionDate) {
 		return ErrVaultDatesInvalid
 	}
 	return nil
