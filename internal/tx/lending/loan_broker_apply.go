@@ -796,7 +796,12 @@ func (l *LoanBrokerCoverClawback) clawAmount(b *loanBrokerData, vinfo *vault.Vau
 			claw = req
 		}
 	}
-	claw = claw.RoundToAsset(integral)
+	if rules != nil && rules.Enabled(amendment.FeatureFixLendingProtocolV1_2) {
+		// Rounding up could leave the cover below its minimum.
+		claw = claw.RoundToAssetScale(integral, claw.AssetExponent(integral, state.RoundDownward), state.RoundDownward)
+	} else {
+		claw = claw.RoundToAsset(integral)
+	}
 	if vinfo.FixedPrecision() {
 		claw = debitToPosteriorBrokerCoverScale(vinfo, b, claw, rules)
 		if claw.Signum() <= 0 {

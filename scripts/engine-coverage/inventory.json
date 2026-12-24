@@ -15111,14 +15111,14 @@
         "Preclaim": [
           {
             "path": "internal/tx/lending/loan_broker_apply.go",
-            "line": 809,
+            "line": 814,
             "symbol": "LoanBrokerCoverClawback.Preclaim"
           }
         ],
         "Apply": [
           {
             "path": "internal/tx/lending/loan_broker_apply.go",
-            "line": 901,
+            "line": 906,
             "symbol": "LoanBrokerCoverClawback.Apply"
           }
         ]
