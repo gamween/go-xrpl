@@ -412,11 +412,13 @@ func (n *NFTokenAcceptOffer) Apply(ctx *tx.ApplyContext) ter.Result {
 			if err := deleteTokenOffer(ctx.View, buyOfferKey); err != nil {
 				return ter.TecINTERNAL
 			}
+			tx.MarkPersistent(ctx.View, buyOfferKey.Key)
 		}
 		if sellOfferExpired {
 			if err := deleteTokenOffer(ctx.View, sellOfferKey); err != nil {
 				return ter.TecINTERNAL
 			}
+			tx.MarkPersistent(ctx.View, sellOfferKey.Key)
 		}
 		return ter.TecEXPIRED
 	}

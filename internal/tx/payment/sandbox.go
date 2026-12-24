@@ -53,6 +53,9 @@ type PaymentSandbox struct {
 	// must reach the view as erase+insert rather than as an in-place update.
 	replaced map[[32]byte]bool
 
+	// persistent holds the keys whose deletion must survive a tec
+	persistent map[[32]byte]struct{}
+
 	// tab holds deferred credits for balance adjustments
 	tab *DeferredCredits
 
@@ -457,6 +460,14 @@ func (s *PaymentSandbox) markReplaced(key [32]byte) {
 		s.replaced = make(map[[32]byte]bool)
 	}
 	s.replaced[key] = true
+}
+
+// MarkPersistent records key as a persistent delete.
+func (s *PaymentSandbox) MarkPersistent(key [32]byte) {
+	if s.persistent == nil {
+		s.persistent = make(map[[32]byte]struct{})
+	}
+	s.persistent[key] = struct{}{}
 }
 
 // getDeletedFinalState retrieves the final state of a deleted entry
@@ -1118,6 +1129,10 @@ func (s *PaymentSandbox) Apply(to *PaymentSandbox) error {
 
 	// Apply drops destroyed
 	to.dropsDestroyed = to.dropsDestroyed.Add(s.dropsDestroyed)
+
+	for key := range s.persistent {
+		to.MarkPersistent(key)
+	}
 	return nil
 }
 
@@ -1171,6 +1186,9 @@ func (s *PaymentSandbox) ApplyToView(view tx.LedgerView) error {
 		}
 	}
 
+	for key := range s.persistent {
+		tx.MarkPersistent(view, key)
+	}
 	return nil
 }
 
@@ -1183,6 +1201,7 @@ func (s *PaymentSandbox) Reset() {
 	s.deletions = make(map[[32]byte]bool)
 	s.deletedFinalStates = make(map[[32]byte][]byte)
 	s.replaced = nil
+	s.persistent = nil
 	s.tab = newDeferredCredits()
 	s.dropsDestroyed = drops.XRPAmount(0)
 }

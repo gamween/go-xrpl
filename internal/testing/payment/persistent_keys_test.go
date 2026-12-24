@@ -1,0 +1,102 @@
+package payment
+
+import (
+	"testing"
+
+	jtx "github.com/LeJamon/go-xrpl/internal/testing"
+	"github.com/LeJamon/go-xrpl/internal/testing/offer"
+	"github.com/LeJamon/go-xrpl/internal/testing/trustset"
+	"github.com/LeJamon/go-xrpl/internal/tx"
+	"github.com/LeJamon/go-xrpl/internal/tx/applystate"
+	paymenttx "github.com/LeJamon/go-xrpl/internal/tx/payment"
+	"github.com/LeJamon/go-xrpl/internal/tx/ter"
+	"github.com/LeJamon/go-xrpl/keylet"
+	"github.com/stretchr/testify/require"
+)
+
+func TestFlowRecordsEveryUnfundedOfferItRemoves(t *testing.T) {
+	env := jtx.NewTestEnv(t)
+	gw := jtx.NewAccount("gw")
+	alice := jtx.NewAccount("alice")
+	bob := jtx.NewAccount("bob")
+	carol := jtx.NewAccount("carol")
+	dan := jtx.NewAccount("dan")
+	erin := jtx.NewAccount("erin")
+	env.Fund(gw, alice, bob, carol, dan, erin)
+	env.Close()
+
+	iou := func(currency string, amount int64) tx.Amount {
+		return tx.NewIssuedAmount(amount, 0, currency, gw.Address)
+	}
+	submit := func(txn tx.Transaction) {
+		t.Helper()
+		jtx.RequireTxSuccess(t, env.Submit(txn))
+	}
+	createOffer := func(owner *jtx.Account, takerPays, takerGets tx.Amount) keylet.Keylet {
+		t.Helper()
+		key := keylet.Offer(owner.ID, env.Seq(owner))
+		submit(offer.OfferCreate(owner, takerPays, takerGets).Build())
+		return key
+	}
+
+	for _, account := range []*jtx.Account{alice, bob, carol, dan} {
+		submit(trustset.TrustSet(account, iou("USD", 1000)).Build())
+	}
+	for _, account := range []*jtx.Account{alice, bob} {
+		submit(trustset.TrustSet(account, iou("BTC", 1000)).Build())
+	}
+	for _, account := range []*jtx.Account{bob, erin} {
+		submit(trustset.TrustSet(account, iou("EUR", 1000)).Build())
+	}
+	submit(PayIssued(gw, alice, iou("BTC", 100)).Build())
+	submit(PayIssued(gw, bob, iou("USD", 100)).Build())
+	submit(PayIssued(gw, dan, iou("USD", 10)).Build())
+	submit(PayIssued(gw, erin, iou("EUR", 10)).Build())
+	env.Close()
+
+	danOffer := createOffer(dan, iou("BTC", 9), iou("USD", 10))
+	erinOffer := createOffer(erin, iou("BTC", 1), iou("EUR", 10))
+	bobOffer := createOffer(bob, iou("BTC", 50), iou("USD", 50))
+	createOffer(bob, iou("EUR", 10), iou("USD", 10))
+	env.Close()
+
+	submit(PayIssued(dan, gw, iou("USD", 10)).Build())
+	submit(PayIssued(erin, gw, iou("EUR", 10)).Build())
+	env.Close()
+
+	table := applystate.NewApplyStateTable(env.Ledger(), [32]byte{1}, env.LedgerSeq(), env.Rules())
+	sendMax := iou("BTC", 10)
+	result := paymenttx.RippleCalculate(
+		paymenttx.NewPaymentSandbox(table),
+		alice.ID,
+		carol.ID,
+		iou("USD", 10),
+		&sendMax,
+		[][]paymenttx.PathStep{
+			{{Currency: "USD", Issuer: gw.Address}},
+			{{Currency: "EUR", Issuer: gw.Address}, {Currency: "USD", Issuer: gw.Address}},
+		},
+		false,
+		false,
+		false,
+		[32]byte{1},
+		env.LedgerSeq(),
+	)
+	require.Equal(t, ter.TesSUCCESS, result.Result)
+	require.NoError(t, result.Sandbox.ApplyToView(table))
+
+	for _, tc := range []struct {
+		name string
+		key  keylet.Keylet
+		want bool
+	}{
+		{"dan", danOffer, false},
+		{"erin", erinOffer, false},
+		{"bob", bobOffer, true},
+	} {
+		exists, err := table.Exists(tc.key)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, exists, "%s's offer in the view", tc.name)
+	}
+	require.ElementsMatch(t, [][32]byte{danOffer.Key, erinOffer.Key}, table.PersistentKeys())
+}

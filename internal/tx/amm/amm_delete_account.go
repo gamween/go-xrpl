@@ -178,6 +178,7 @@ func deleteAMMTrustLines(view tx.LedgerView, ammAccountID [20]byte, maxTrustline
 			if result != ter.TesSUCCESS {
 				return result
 			}
+			tx.MarkPersistent(view, itemKey)
 
 			// Re-read the current page since directory was modified
 			// The entry at index i was removed, so the next entry shifted down

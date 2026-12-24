@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/LeJamon/go-xrpl/amendment"
@@ -77,6 +78,7 @@ type ApplyStateTable struct {
 	// modified base entries are already ordered by base.Succ.
 	insertedKeys     state.OrderedLedgerKeys
 	threadOnlyOwners map[[32]byte]*ThreadedOwner
+	persistent       map[[32]byte]struct{}
 	recordError      func(error)
 	drops            drops.XRPAmount
 	txHash           [32]byte
@@ -151,6 +153,7 @@ func (t *ApplyStateTable) clone() *ApplyStateTable {
 		items:            items,
 		insertedKeys:     slices.Clone(t.insertedKeys),
 		threadOnlyOwners: threadOnlyOwners,
+		persistent:       maps.Clone(t.persistent),
 		recordError:      t.recordError,
 		drops:            t.drops,
 		txHash:           t.txHash,
@@ -170,6 +173,7 @@ func (t *ApplyStateTable) adopt(staged *ApplyStateTable) {
 	t.items = staged.items
 	t.insertedKeys = staged.insertedKeys
 	t.threadOnlyOwners = staged.threadOnlyOwners
+	t.persistent = staged.persistent
 	t.drops = staged.drops
 }
 
@@ -345,6 +349,19 @@ func (t *ApplyStateTable) Erase(k keylet.Keylet) error {
 	}
 
 	return nil
+}
+
+// MarkPersistent records key as a persistent delete, which ends with the transaction.
+func (t *ApplyStateTable) MarkPersistent(key [32]byte) {
+	if t.persistent == nil {
+		t.persistent = make(map[[32]byte]struct{})
+	}
+	t.persistent[key] = struct{}{}
+}
+
+// PersistentKeys returns the recorded persistent deletes in key order.
+func (t *ApplyStateTable) PersistentKeys() [][32]byte {
+	return state.SortedLedgerKeys(t.persistent)
 }
 
 // IsErased returns true if the entry at the given key has been erased.

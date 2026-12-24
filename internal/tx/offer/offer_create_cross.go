@@ -466,6 +466,8 @@ func removeRemovableOffers(sb, sbCancel *payment.PaymentSandbox, removable map[[
 		if err := payment.DeleteOfferAtomically(sbCancel, offerKey); err != nil {
 			return err
 		}
+		sb.MarkPersistent(offerKey)
+		sbCancel.MarkPersistent(offerKey)
 	}
 	return nil
 }

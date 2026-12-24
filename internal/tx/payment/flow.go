@@ -423,6 +423,9 @@ func Flow(
 						Result:  offerCleanupResult(err),
 					}
 				}
+				if !retainOnFailure {
+					accumSandbox.MarkPersistent(k)
+				}
 			}
 		}
 
