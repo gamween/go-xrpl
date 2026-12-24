@@ -104,6 +104,12 @@ func (v *VaultCreate) validate(rules *amendment.Rules) error {
 		return err
 	}
 
+	// The JSON parser refuses the reserved "XRP" code, a binary transaction can carry it.
+	if rules != nil && rules.Enabled(amendment.FeatureFixLendingProtocolV1_2) &&
+		!v.Asset.IsNative() && !v.Asset.IsMPT() && tx.IsBadCurrency(v.Asset.Currency) {
+		return ErrVaultBadCurrency
+	}
+
 	// Asset is required (an issued currency, XRP, or an MPT issuance).
 	if v.Asset.Currency == "" && !v.Asset.IsMPT() {
 		return ErrVaultAssetRequired

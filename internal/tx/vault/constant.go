@@ -58,6 +58,7 @@ var (
 	ErrVaultIDRequired         = ter.Errorf(ter.TemMALFORMED, "VaultID is required")
 	ErrVaultIDZero             = ter.Errorf(ter.TemMALFORMED, "VaultID cannot be zero")
 	ErrVaultAssetRequired      = ter.Errorf(ter.TemMALFORMED, "Asset is required")
+	ErrVaultBadCurrency        = ter.Errorf(ter.TemBAD_CURRENCY, "Asset currency is invalid")
 	ErrVaultDataTooLong        = ter.Errorf(ter.TemMALFORMED, "Data exceeds maximum length")
 	ErrVaultDataEmpty          = ter.Errorf(ter.TemMALFORMED, "Data cannot be empty if present")
 	ErrVaultDomainIDZero       = ter.Errorf(ter.TemMALFORMED, "DomainID cannot be zero")

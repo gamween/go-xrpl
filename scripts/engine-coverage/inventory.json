@@ -12891,35 +12891,35 @@
         "PreflightRules": [
           {
             "path": "internal/tx/vault/vault_create.go",
-            "line": 186,
+            "line": 192,
             "symbol": "VaultCreate.PreflightRules"
           }
         ],
         "RequiredAmendments": [
           {
             "path": "internal/tx/vault/vault_create.go",
-            "line": 213,
+            "line": 219,
             "symbol": "VaultCreate.RequiredAmendments"
           }
         ],
         "CheckExtraFeatures": [
           {
             "path": "internal/tx/vault/vault_create.go",
-            "line": 260,
+            "line": 266,
             "symbol": "VaultCreate.CheckExtraFeatures"
           }
         ],
         "Preclaim": [
           {
             "path": "internal/tx/vault/vault_create.go",
-            "line": 271,
+            "line": 277,
             "symbol": "VaultCreate.Preclaim"
           }
         ],
         "Apply": [
           {
             "path": "internal/tx/vault/vault_create.go",
-            "line": 336,
+            "line": 342,
             "symbol": "VaultCreate.Apply"
           }
         ]
