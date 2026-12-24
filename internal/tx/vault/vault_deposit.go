@@ -229,7 +229,7 @@ func vaultDepositEnforceShareAuthorization(ctx *tx.ApplyContext, issuance *state
 	return ensureHolderMPToken(ctx, ctx.AccountID, shareMPTID)
 }
 
-func vaultDepositExchange(assetsTotal, shareTotal, assets state.XRPLNumber, scale uint8, integral bool) (
+func vaultDepositExchange(exchange shareExchange, assets state.XRPLNumber) (
 	sharesCreated state.XRPLNumber,
 	assetsDeposited state.XRPLNumber,
 	shares uint64,
@@ -237,12 +237,12 @@ func vaultDepositExchange(assetsTotal, shareTotal, assets state.XRPLNumber, scal
 ) {
 	result = ter.TesSUCCESS
 	defer recoverVaultNumberOverflow(&result)
-	sharesCreated = assetsToSharesDeposit(assetsTotal, shareTotal, assets, scale)
+	sharesCreated = exchange.assetsToSharesDeposit(assets)
 	if sharesCreated.IsZero() {
 		return sharesCreated, assetsDeposited, 0, ter.TecPRECISION_LOSS
 	}
 	shares = uint64(sharesCreated.ToInt64WithMode(state.RoundTowardsZero))
-	assetsDeposited = sharesToAssetsDeposit(assetsTotal, shareTotal, sharesCreated, scale, integral)
+	assetsDeposited = exchange.sharesToAssetsDeposit(sharesCreated)
 	if assetsDeposited.Cmp(assets) > 0 {
 		return sharesCreated, assetsDeposited, 0, ter.TecINTERNAL
 	}
@@ -267,20 +267,39 @@ func clampDeposit(ctx *tx.ApplyContext, vd *vaultData, vinfo *VaultLending, tota
 	if result != ter.TesSUCCESS || integral {
 		return amount, result
 	}
-	issuer, ok := vaultAssetIssuer(vd)
-	if !ok {
+	dust, err := roundsToZeroForDepositor(ctx.View, ctx.AccountID, asset, amount, ctx.Rules())
+	if err != nil {
 		return amount, ter.TefINTERNAL
 	}
-	if ctx.AccountID != issuer {
-		holding, err := actualAssetHolding(ctx.View, ctx.AccountID, asset, ctx.Rules())
-		if err != nil {
-			return amount, ter.TefINTERNAL
-		}
-		if debitIsNonZeroDust(holding, amount, asset) {
-			return amount, ter.TecPRECISION_LOSS
-		}
+	if dust {
+		return amount, ter.TecPRECISION_LOSS
 	}
 	return amount, ter.TesSUCCESS
+}
+
+// roundsToZeroForDepositor reports whether amount is too small to change the depositor's stored balance.
+func roundsToZeroForDepositor(view tx.ReadOnlyLedgerView, depositor [20]byte, asset tx.Asset, amount state.XRPLNumber, rules *amendment.Rules) (bool, error) {
+	if asset.IsNative() || asset.IsMPT() {
+		return false, nil
+	}
+	issuer, err := state.DecodeAccountID(asset.Issuer)
+	if err != nil || depositor == issuer {
+		return false, err
+	}
+	holding, err := actualAssetHolding(view, depositor, asset, rules)
+	if err != nil {
+		return false, err
+	}
+	if debitIsNonZeroDust(holding, amount, asset) {
+		return true, nil
+	}
+	if !rules.Enabled(amendment.FeatureFixLendingProtocolV1_2) {
+		return false, nil
+	}
+	// ValidVault compares on the coarser grid, and a debit from a power of ten lands on a finer one.
+	after := holding.Sub(amount).RoundToAsset(false)
+	grid := max(holding.AssetExponent(false, state.RoundToNearest), after.AssetExponent(false, state.RoundToNearest))
+	return after.Sub(holding).RoundToAssetScale(false, grid, state.RoundToNearest).IsZero(), nil
 }
 
 // Apply mints shares to the depositor in exchange for the deposited asset.
@@ -355,19 +374,7 @@ func (v *VaultDeposit) Apply(ctx *tx.ApplyContext) ter.Result {
 		return ter.TecINSUFFICIENT_RESERVE
 	}
 
-	shareTotalN := state.NewXRPLNumberScaled(
-		int64(issuance.OutstandingAmount),
-		0,
-		vaultNumberScale(rules),
-		state.RoundToNearest,
-	)
-	_, assetsDepositedN, shares, result := vaultDepositExchange(
-		assetsTotalN,
-		shareTotalN,
-		assetsN,
-		vd.Scale,
-		integral,
-	)
+	_, assetsDepositedN, shares, result := vaultDepositExchange(newShareExchange(vd, issuance.OutstandingAmount, rules), assetsN)
 	if result != ter.TesSUCCESS {
 		return result
 	}

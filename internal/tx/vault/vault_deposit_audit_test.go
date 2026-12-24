@@ -344,11 +344,11 @@ func TestVaultDepositPreFixRejectsNegativeDepositorBalance(t *testing.T) {
 func TestVaultDepositExchange_OverflowReturnsPathDry(t *testing.T) {
 	zero := state.NewXRPLNumber(0, 0)
 	assets := state.NewXRPLNumber(10, 0)
-	_, _, _, result := vaultDepositExchange(zero, zero, assets, 18, true)
+	_, _, _, result := vaultDepositExchange(shareExchange{assetsTotal: zero, shareTotal: zero, asset: tx.Asset{Currency: "XRP"}, scale: 18}, assets)
 	if result != ter.TecPATH_DRY {
 		t.Fatalf("scale 18 first deposit: got %v, want tecPATH_DRY", result)
 	}
-	_, _, shares, result := vaultDepositExchange(zero, zero, assets, 1, true)
+	_, _, shares, result := vaultDepositExchange(shareExchange{assetsTotal: zero, shareTotal: zero, asset: tx.Asset{Currency: "XRP"}, scale: 1}, assets)
 	if result != ter.TesSUCCESS || shares != 100 {
 		t.Fatalf("scale 1 control: got (%d, %v), want (100, tesSUCCESS)", shares, result)
 	}

@@ -58,7 +58,7 @@ func TestVaultWithdrawWithoutSupply(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			withdraw := NewVaultWithdraw(ctx.Account.Account, makeValidVaultID(), tc.amount)
-			_, _, _, _, _, result := withdraw.withdrawalAmounts(ctx, vd, &state.MPTokenIssuanceData{}, tx.TransferRateParity)
+			_, _, _, result := withdraw.withdrawalAmounts(ctx, vd, &state.MPTokenIssuanceData{}, tx.TransferRateParity)
 			require.Equal(t, tc.want, result)
 		})
 	}
@@ -76,7 +76,7 @@ func TestVaultWithdrawTransferFeeOverflowReturnsPathDry(t *testing.T) {
 	}
 	amount := state.NewMPTAmountWithIssuanceID(math.MaxInt64, state.EncodeAccountIDSafe(issuer), hex.EncodeToString(assetID[:]))
 	withdraw := NewVaultWithdraw(ctx.Account.Account, makeValidVaultID(), amount)
-	_, _, _, _, _, result := withdraw.withdrawalAmounts(ctx, vd, &state.MPTokenIssuanceData{OutstandingAmount: 10}, 1_500_000_000)
+	_, _, _, result := withdraw.withdrawalAmounts(ctx, vd, &state.MPTokenIssuanceData{OutstandingAmount: 10}, 1_500_000_000)
 	require.Equal(t, ter.TecPATH_DRY, result)
 }
 

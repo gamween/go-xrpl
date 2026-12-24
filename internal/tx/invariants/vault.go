@@ -100,6 +100,17 @@ func (a vvAsset) roundMode(n state.XRPLNumber, scale int, mode state.RoundingMod
 		quotient.Int64(), scale, a.numberScale, state.RoundToNearest)
 }
 
+func (a vvAsset) zeroAmount() state.Amount {
+	switch {
+	case a.isXRP:
+		return state.NewXRPAmountFromInt(0)
+	case a.isMPT:
+		return state.NewMPTAmountDirect(0, "", "")
+	default:
+		return state.NewIssuedAmountFromValue(0, 0, "", "")
+	}
+}
+
 func (a vvAsset) makeDelta(before, after state.XRPLNumber) vvDelta {
 	return vvDelta{delta: after.Sub(before), scale: max(a.scaleOf(after), a.scaleOf(before))}
 }
@@ -669,7 +680,7 @@ func (c *vvChecker) finalizeUpdate() string {
 	case protocol.TxTypeVaultDeposit:
 		return c.finalizeDeposit(afterVault, updatedShares)
 	case protocol.TxTypeVaultWithdraw:
-		return c.finalizeWithdraw(afterVault)
+		return c.finalizeWithdraw(afterVault, beforeShares)
 	case protocol.TxTypeVaultClawback:
 		return c.finalizeClawback(afterVault, beforeShares)
 	case protocol.TxTypeLoanSet:
@@ -857,11 +868,55 @@ func (c *vvChecker) reconcileDepositAssets(beforeVault, afterVault vvVault, vaul
 	return ""
 }
 
-func (c *vvChecker) finalizeWithdraw(afterVault vvVault) string {
+func (c *vvChecker) fixLendingProtocolV1_2Enabled() bool {
+	return c.rules != nil && c.rules.Enabled(amendment.FeatureFixLendingProtocolV1_2)
+}
+
+// With fixLendingProtocolV1_2 the loans of a fully impaired vault still back its shares.
+func (c *vvChecker) nothingBacksShares(beforeVault vvVault) bool {
+	if c.fixLendingProtocolV1_2Enabled() {
+		return beforeVault.assetsTotal.IsZero()
+	}
+	return beforeVault.assetsTotal.Cmp(beforeVault.lossUnrealized) == 0
+}
+
+// isDustExit reports whether holder burned its whole balance, worth under one unit even without the loss.
+func (c *vvChecker) isDustExit(holder [20]byte, beforeShares *vvShares) bool {
+	if !c.fixLendingProtocolV1_2Enabled() {
+		return false
+	}
+	beforeVault := c.beforeVault[0]
+	change, ok := c.deltaShares(c.afterVault[0], holder)
+	burned, sharesTotal := change.delta.Negate(), vvNumFromU64(beforeShares.sharesTotal, c.numberScale)
+	if !ok || burned.Signum() <= 0 || burned.Cmp(sharesTotal) >= 0 || !c.holdsNoShares(holder, beforeVault.shareMPTID) {
+		return false
+	}
+
+	assetsTotal, grid := beforeVault.assetsTotal, state.MinExponent
+	if beforeVault.leVersion == vault.VaultVersionFixedPrecision {
+		assetsTotal = beforeVault.assetsAvailable.AddRounded(beforeVault.assetsDeployed, state.RoundDownward)
+		grid = -int(beforeVault.scale)
+	}
+	if assetsTotal.Signum() <= 0 {
+		return false
+	}
+	return state.MulDivToAmount(assetsTotal, burned, sharesTotal, beforeVault.asset.zeroAmount(), state.RoundDownward, grid).IsZero()
+}
+
+func (c *vvChecker) holdsNoShares(holder [20]byte, shareMPTID [24]byte) bool {
+	data, err := c.view.Read(keylet.MPTokenByID(shareMPTID, holder))
+	if err != nil || data == nil {
+		return err == nil
+	}
+	token, err := state.ParseMPToken(data)
+	return err == nil && token.MPTAmount == 0
+}
+
+func (c *vvChecker) finalizeWithdraw(afterVault vvVault, beforeShares *vvShares) string {
 	beforeVault := c.beforeVault[0]
 	vaultAsset := afterVault.asset
 
-	if msg := c.reconcileWithdrawAssets(beforeVault, afterVault, vaultAsset); msg != "" {
+	if msg := c.reconcileWithdrawAssets(beforeVault, afterVault, vaultAsset, beforeShares); msg != "" {
 		return msg
 	}
 
@@ -898,10 +953,10 @@ func (c *vvChecker) transferRate(a vvAsset) uint32 {
 	return issuer.TransferRate
 }
 
-func (c *vvChecker) reconcileWithdrawAssets(beforeVault, afterVault vvVault, vaultAsset vvAsset) string {
+func (c *vvChecker) reconcileWithdrawAssets(beforeVault, afterVault vvVault, vaultAsset vvAsset, beforeShares *vvShares) string {
 	maybeVaultDeltaAssets, ok := c.deltaAssets(vaultAsset, afterVault.pseudoID)
-	zeroDeltaIsLegitimate := c.rules != nil && c.fixCleanup3_4_0Enabled() &&
-		!ok && beforeVault.assetsTotal.Cmp(beforeVault.lossUnrealized) == 0
+	zeroDeltaIsLegitimate := !ok &&
+		(c.fixCleanup3_4_0Enabled() && c.nothingBacksShares(beforeVault) || c.isDustExit(c.txAccountID, beforeShares))
 	if !ok && !zeroDeltaIsLegitimate {
 		return "withdrawal must change vault balance"
 	}
@@ -1012,11 +1067,11 @@ func (c *vvChecker) finalizeClawback(afterVault vvVault, beforeShares *vvShares)
 		}
 	}
 
-	if msg := c.reconcileClawbackAssets(beforeVault, afterVault, vaultAsset); msg != "" {
+	holderID, _ := c.flatAccountID("Holder")
+	if msg := c.reconcileClawbackAssets(beforeVault, afterVault, vaultAsset, holderID, beforeShares); msg != "" {
 		return msg
 	}
 
-	holderID, _ := c.flatAccountID("Holder")
 	maybeAccountDeltaShares, hok := c.deltaShares(afterVault, holderID)
 	if !hok {
 		return "clawback must change holder shares"
@@ -1035,7 +1090,7 @@ func (c *vvChecker) finalizeClawback(afterVault vvVault, beforeShares *vvShares)
 	return ""
 }
 
-func (c *vvChecker) reconcileClawbackAssets(beforeVault, afterVault vvVault, vaultAsset vvAsset) string {
+func (c *vvChecker) reconcileClawbackAssets(beforeVault, afterVault vvVault, vaultAsset vvAsset, holder [20]byte, beforeShares *vvShares) string {
 	maybeVaultDeltaAssets, ok := c.deltaAssets(vaultAsset, afterVault.pseudoID)
 	if ok {
 		totalDelta := vaultAsset.makeDelta(beforeVault.assetsTotal, afterVault.assetsTotal)
@@ -1061,7 +1116,7 @@ func (c *vvChecker) reconcileClawbackAssets(beforeVault, afterVault vvVault, vau
 		if !addsUp {
 			return "clawback and assets available must add up"
 		}
-	} else if !beforeVault.holdsNoAssets() {
+	} else if !beforeVault.holdsNoAssets() && !c.isDustExit(holder, beforeShares) {
 		return "clawback must change vault balance"
 	}
 	return ""

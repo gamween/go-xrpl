@@ -122,26 +122,22 @@ func TestDebitIsNonZeroDust(t *testing.T) {
 }
 
 func TestAssetsToSharesWithdrawLossExhaustion(t *testing.T) {
-	shareTotal := state.NewXRPLNumber(100, 0)
-	if got := assetsToSharesWithdraw(
-		state.NewXRPLNumber(100, 0),
-		state.NewXRPLNumber(100, 0),
-		shareTotal,
-		state.NewXRPLNumber(1, 0),
-		true,
-	); !got.IsZero() {
+	hundred := state.NewXRPLNumber(100, 0)
+	exchange := shareExchange{assetsTotal: hundred, lossUnrealized: hundred, shareTotal: hundred}
+	if got := exchange.assetsToSharesWithdraw(state.NewXRPLNumber(1, 0), true); !got.IsZero() {
 		t.Fatalf("loss-exhausted withdrawal shares = %s, want zero", got)
 	}
 }
 
 func TestAssetWithdrawalAmountsTruncatesShares(t *testing.T) {
-	total := state.NewXRPLNumber(3, 0)
-	shares := state.NewXRPLNumber(2, 0)
+	exchange := shareExchange{
+		assetsTotal: state.NewXRPLNumber(3, 0), shareTotal: state.NewXRPLNumber(2, 0), asset: tx.Asset{Currency: "XRP"},
+	}
 	assets := state.NewXRPLNumber(1, 0)
-	nearest, _, result := assetWithdrawalAmounts(total, state.NewXRPLNumber(0, 0), shares, assets, true, false)
+	nearest, _, result := assetWithdrawalAmounts(exchange, assets, false)
 	require.Equal(t, ter.TesSUCCESS, result)
 	require.Equal(t, uint64(1), nearest)
-	truncated, payout, result := assetWithdrawalAmounts(total, state.NewXRPLNumber(0, 0), shares, assets, true, true)
+	truncated, payout, result := assetWithdrawalAmounts(exchange, assets, true)
 	require.Equal(t, ter.TecPRECISION_LOSS, result)
 	require.Zero(t, truncated)
 	require.True(t, payout.IsZero())
@@ -170,7 +166,8 @@ func TestAssetWithdrawalAmountsNeverOverpays(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, payout, result := assetWithdrawalAmounts(total, state.NewXRPLNumber(0, 0), shareTotal, assets, false, true)
+			exchange := shareExchange{assetsTotal: total, shareTotal: shareTotal, asset: tx.Asset{Currency: "USD"}}
+			_, payout, result := assetWithdrawalAmounts(exchange, assets, true)
 			require.Equal(t, test.result, result)
 			if payout.Cmp(assets) > 0 {
 				t.Fatalf("payout %s exceeds requested %s", payout, assets)
@@ -194,6 +191,7 @@ func TestVaultNumberOverflowRecovery(t *testing.T) {
 	}{
 		{"number overflow", "XRPLNumber::normalize overflow", ter.TecPATH_DRY, false},
 		{"number divide by zero", "XRPLNumber: divide by zero", ter.TecPATH_DRY, false},
+		{"exact quotient overflow", "XRPLNumber: mulDiv overflow", ter.TecPATH_DRY, false},
 		{"amount divide by zero", "division by zero", ter.TesSUCCESS, true},
 		{"runtime panic", runtimePanic, ter.TesSUCCESS, true},
 		{"unexpected panic", "unexpected ledger failure", ter.TesSUCCESS, true},
