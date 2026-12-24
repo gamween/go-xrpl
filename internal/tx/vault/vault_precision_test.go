@@ -550,3 +550,45 @@ func TestCreditToPosteriorScale(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckOptionalVaultInflowAtOpenLimit(t *testing.T) {
+	rules := precisionRules(true)
+	xrp := tx.Asset{Currency: "XRP"}
+	mpt := tx.Asset{MPTIssuanceID: "000000010000000000000000000000000000000000000001"}
+	iou := tx.Asset{Currency: "USD", Issuer: "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"}
+	for _, tc := range []struct {
+		name      string
+		asset     tx.Asset
+		version   uint8
+		scale     uint8
+		available string
+		yield     string
+		inflow    string
+		want      ter.Result
+	}{
+		{"IOU full, no inflow", iou, VaultVersionFixedPrecision, 10, "9e5", "", "0", ter.TesSUCCESS},
+		{"IOU full, one unit", iou, VaultVersionFixedPrecision, 10, "9e5", "", "1e-10", ter.TecLIMIT_EXCEEDED},
+		{"XRP full, no inflow", xrp, VaultVersionFixedPrecision, 0, "9e15", "", "0", ter.TesSUCCESS},
+		{"XRP full, one drop", xrp, VaultVersionFixedPrecision, 0, "9e15", "", "1", ter.TecLIMIT_EXCEEDED},
+		{"MPT up to the limit", mpt, VaultVersionFixedPrecision, 0, "8999999999999999", "", "1", ter.TesSUCCESS},
+		{"MPT full, one unit", mpt, VaultVersionFixedPrecision, 0, "9e15", "", "1", ter.TecLIMIT_EXCEEDED},
+		{"IOU onto a coarser grid", iou, VaultVersionFixedPrecision, 6, "9999999999999999e-6", "", "21e-6", ter.TecLIMIT_EXCEEDED},
+		{"IOU up to the limit", iou, VaultVersionFixedPrecision, 6, "8999999999", "", "1", ter.TesSUCCESS},
+		{"IOU past the limit with yield", iou, VaultVersionFixedPrecision, 6, "8999999999", "1", "1", ter.TecLIMIT_EXCEEDED},
+		{"cash basis", iou, VaultVersionCashBasis, 10, "10e5", "", "1e-10", ter.TesSUCCESS},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := &VaultLending{
+				VaultInfo:       VaultInfo{Asset: tc.asset},
+				LEVersion:       tc.version,
+				Scale:           tc.scale,
+				AssetsTotal:     tc.available,
+				AssetsAvailable: tc.available,
+				YieldUnrealized: tc.yield,
+			}
+			if got := CheckOptionalVaultInflow(v, mustVaultNumber(tc.inflow, rules), rules); got != tc.want {
+				t.Fatalf("CheckOptionalVaultInflow() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

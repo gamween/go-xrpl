@@ -160,6 +160,11 @@ func DebitToPosteriorVaultScale(v *VaultLending, amount state.XRPLNumber, rules 
 	return amount.RoundToAssetScale(false, grid, state.RoundDownward)
 }
 
+// vaultOpenLimit is built in the mantissa scale of the balances, because Cmp does not realign.
+func vaultOpenLimit(v *VaultLending, rules *amendment.Rules) state.XRPLNumber {
+	return state.NewXRPLNumberScaled(9, 15+VaultBaseScaleForLending(v, rules), vaultNumberScale(rules), state.RoundToNearest)
+}
+
 // CheckOptionalVaultInflow enforces the fixed-precision base grid and open-zone
 // capacity. Callers pass the already posterior-rounded effective inflow.
 func CheckOptionalVaultInflow(v *VaultLending, rounded state.XRPLNumber, rules *amendment.Rules) ter.Result {
@@ -170,10 +175,9 @@ func CheckOptionalVaultInflow(v *VaultLending, rounded state.XRPLNumber, rules *
 	if PosteriorScale(v, v.AssetsTotalNumber(rules), rounded, rules) != base {
 		return ter.TecLIMIT_EXCEEDED
 	}
-	limit := state.NewXRPLNumber(9, 15+base)
 	capacity := v.AssetsTotalNumber(rules).AddRounded(mustVaultNumber(v.YieldUnrealized, rules), state.RoundTowardsZero)
 	capacity = capacity.AddRounded(rounded, state.RoundTowardsZero)
-	if capacity.Cmp(limit) > 0 {
+	if capacity.Cmp(vaultOpenLimit(v, rules)) > 0 {
 		return ter.TecLIMIT_EXCEEDED
 	}
 	return ter.TesSUCCESS
@@ -188,7 +192,7 @@ func CheckVaultOpenZone(v *VaultLending, delta state.XRPLNumber, rules *amendmen
 	}
 	capacity := v.AssetsTotalNumber(rules).AddRounded(mustVaultNumber(v.YieldUnrealized, rules), state.RoundTowardsZero)
 	capacity = capacity.AddRounded(delta, state.RoundTowardsZero)
-	if capacity.Cmp(state.NewXRPLNumber(9, 15+VaultBaseScaleForLending(v, rules))) > 0 {
+	if capacity.Cmp(vaultOpenLimit(v, rules)) > 0 {
 		return ter.TecLIMIT_EXCEEDED
 	}
 	return ter.TesSUCCESS

@@ -14,6 +14,7 @@ import (
 	"github.com/LeJamon/go-xrpl/internal/tx/ter"
 	"github.com/LeJamon/go-xrpl/internal/tx/vault"
 	"github.com/LeJamon/go-xrpl/keylet"
+	"github.com/LeJamon/go-xrpl/protocol"
 	"github.com/stretchr/testify/require"
 )
 
@@ -188,7 +189,7 @@ func TestLoanPayLateInterestAboveXRPRange(t *testing.T) {
 func TestLoanBrokerCoverDepositAboveAssetRange(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		deposit int64
+		maximum int64
 	}{
 		{"XRP", 100_000_000_000_000_000},
 		{"MPT", math.MaxInt64},
@@ -210,10 +211,29 @@ func TestLoanBrokerCoverDepositAboveAssetRange(t *testing.T) {
 			jtx.RequireTxSuccess(t, env.Submit(lending.NewLoanBrokerCoverDeposit(owner.Address, f.brokerID, amount(2))))
 			before := decodeLendingEntry(t, env, f.brokerKey)
 
-			result := env.Submit(lending.NewLoanBrokerCoverDeposit(owner.Address, f.brokerID, amount(tc.deposit)))
+			result := env.Submit(lending.NewLoanBrokerCoverDeposit(owner.Address, f.brokerID, amount(tc.maximum-2)))
+			jtx.RequireTxClaimed(t, result, ter.TecLIMIT_EXCEEDED.String())
+			require.Equal(t, before, decodeLendingEntry(t, env, f.brokerKey))
+
+			result = env.Submit(lending.NewLoanBrokerCoverDeposit(owner.Address, f.brokerID, amount(tc.maximum)))
 			require.Equal(t, ter.TefEXCEPTION.String(), result.Code)
 			require.False(t, result.Applied)
 			require.Equal(t, before, decodeLendingEntry(t, env, f.brokerKey))
 		})
 	}
+}
+
+func TestLoanSetInterestStopsAtOpenLimit(t *testing.T) {
+	f := newXRPRangeBroker(t, vault.VaultVersionFixedPrecision, 8_999_999_999_999_000)
+	interestEqualToPrincipal := func(set *lending.LoanSet) {
+		rate, interval := uint32(100_000), protocol.SecondsInYear
+		set.InterestRate, set.PaymentInterval = &rate, &interval
+	}
+	jtx.RequireTxSuccess(t, f.submitLoan(t, "1000", interestEqualToPrincipal))
+	before := decodeLendingEntry(t, f.env, f.vaultKey)
+	assertLendingField(t, "Vault", before, "YieldUnrealized", "1000")
+
+	result := f.submitLoan(t, "1", interestEqualToPrincipal)
+	jtx.RequireTxClaimed(t, result, ter.TecLIMIT_EXCEEDED.String())
+	require.Equal(t, before, decodeLendingEntry(t, f.env, f.vaultKey))
 }
