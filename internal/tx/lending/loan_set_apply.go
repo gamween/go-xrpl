@@ -45,6 +45,19 @@ func (l *LoanSet) loanSetValueFields() []string {
 	return fields
 }
 
+func (l *LoanSet) fixedFees(number func(string) lmath.N) lmath.FixedFees {
+	fee := func(value *string) lmath.N {
+		if value == nil {
+			return number("0")
+		}
+		return number(*value)
+	}
+	return lmath.FixedFees{
+		Service: fee(l.LoanServiceFee), Late: fee(l.LatePaymentFee), Close: fee(l.ClosePaymentFee),
+		CloseInterestRate: valOr(l.CloseInterestRate, 0),
+	}
+}
+
 // CounterSigner returns the account that must authorise CounterpartySignature:
 // Counterparty when set, otherwise the LoanBroker owner.
 func (l *LoanSet) CounterSigner(view tx.ReadOnlyLedgerView) (string, bool, error) {
@@ -259,6 +272,10 @@ func (l *LoanSet) Apply(ctx *tx.ApplyContext) ter.Result {
 			return ter.TecPRECISION_LOSS
 		}
 	}
+	fixV12 := ctx.Rules().Enabled(amendment.FeatureFixLendingProtocolV1_2)
+	if fixV12 && !lmath.FixedFeesFit(mAsset, principal, paymentTotal, props, l.fixedFees(number)) {
+		return ter.TecPRECISION_LOSS
+	}
 	if t := lmath.CheckLoanGuards(mAsset, principal, interestRate != 0, paymentTotal, props); t != ter.TesSUCCESS {
 		return t
 	}
@@ -283,7 +300,6 @@ func (l *LoanSet) Apply(ctx *tx.ApplyContext) ter.Result {
 	accountingDeltas := loanOriginationDeltas(vinfo, principal, loanState.InterestDue)
 	newDebtDelta := accountingDeltas.debtTotal
 	newDebtTotal := number(b.DebtTotal).Add(newDebtDelta)
-	fixV12 := ctx.Rules().Enabled(amendment.FeatureFixLendingProtocolV1_2)
 	if fixV12 && !vault.IsRepresentable(asset, newDebtTotal) {
 		return ter.TecLIMIT_EXCEEDED
 	}

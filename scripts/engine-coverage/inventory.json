@@ -15462,14 +15462,14 @@
         "Preclaim": [
           {
             "path": "internal/tx/lending/loan_set_apply.go",
-            "line": 88,
+            "line": 101,
             "symbol": "LoanSet.Preclaim"
           }
         ],
         "Apply": [
           {
             "path": "internal/tx/lending/loan_set_apply.go",
-            "line": 196,
+            "line": 209,
             "symbol": "LoanSet.Apply"
           }
         ]

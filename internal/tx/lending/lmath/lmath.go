@@ -157,6 +157,18 @@ func IsRounded(asset Asset, value N, scale int) bool {
 	return down.Equal(up)
 }
 
+// fitsAtLoanScale reports whether total is held exactly at the loan scale.
+func fitsAtLoanScale(asset Asset, total N, loanScale int) bool {
+	switch {
+	case asset.Native:
+		return total.Cmp(numLike(total, int64(state.MaxNativeDrops), 0)) <= 0
+	case asset.Integral:
+		return total.Cmp(numLike(total, int64(protocol.MaxMPTokenAmount), 0)) <= 0
+	default:
+		return total.Cmp(numLike(total, 1, 16+loanScale)) < 0
+	}
+}
+
 func loanPeriodicRateLike(reference N, interestRate uint32, paymentInterval uint32, mode state.RoundingMode) N {
 	return TenthBipsOfValueRounded(numULike(reference, paymentInterval), interestRate, mode).
 		DivRounded(numULike(reference, protocol.SecondsInYear), mode)

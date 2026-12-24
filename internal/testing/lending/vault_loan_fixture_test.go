@@ -31,7 +31,10 @@ type vaultLoanScenario struct {
 	vaultFlags           uint32
 	withoutFix           bool
 	ownerHolds           bool
+	managementFeeRate    uint16
 	investment           uint32
+	scale                *uint8
+	trust                int64
 	terms                func(*lending.LoanSet)
 }
 
@@ -94,7 +97,7 @@ func newVaultBrokerFixture(t *testing.T, s vaultLoanScenario) *vaultLoanFixture 
 	for _, account := range accounts {
 		env.FundAmount(account, 10_000_000_000)
 	}
-	f.createAsset(s.kind, accounts)
+	f.createAsset(s, accounts)
 	f.fund(f.owner, s.cover)
 
 	f.openVault(s)
@@ -126,9 +129,9 @@ func setVaultLoanRules(env *jtx.TestEnv, amendments map[string]bool) {
 	env.Close()
 }
 
-func (f *vaultLoanFixture) createAsset(kind string, accounts []*jtx.Account) {
+func (f *vaultLoanFixture) createAsset(s vaultLoanScenario, accounts []*jtx.Account) {
 	f.t.Helper()
-	switch kind {
+	switch s.kind {
 	case "XRP":
 		f.asset = tx.Asset{Currency: "XRP"}
 		f.fund = func(*jtx.Account, int64) {}
@@ -136,7 +139,7 @@ func (f *vaultLoanFixture) createAsset(kind string, accounts []*jtx.Account) {
 		f.asset = tx.Asset{Currency: "USD", Issuer: f.issuer.Address}
 		jtx.RequireTxSuccess(f.t, f.env.Submit(accountset.AccountSet(f.issuer).AllowClawback().Build()))
 		for _, account := range accounts {
-			f.env.Trust(account, f.amount(1_000_000, 0))
+			f.env.Trust(account, f.amount(cmp.Or(s.trust, 1_000_000), 0))
 		}
 		f.fund = func(account *jtx.Account, value int64) {
 			if value != 0 {
@@ -156,7 +159,7 @@ func (f *vaultLoanFixture) createAsset(kind string, accounts []*jtx.Account) {
 			}
 		}
 	default:
-		f.t.Fatalf("unsupported asset kind %q", kind)
+		f.t.Fatalf("unsupported asset kind %q", s.kind)
 	}
 }
 
@@ -177,6 +180,7 @@ func (f *vaultLoanFixture) createVault(s vaultLoanScenario) {
 	create := vault.NewVaultCreate(f.owner.Address, f.asset)
 	create.Common.Fee = reserveIncrement
 	create.Common.Flags = &s.vaultFlags
+	create.Scale = s.scale
 	if s.version != 0 {
 		kind := vault.VaultKindClosedEnded
 		f.subscription = f.env.NowRipple() + 60
@@ -193,6 +197,7 @@ func (f *vaultLoanFixture) createBroker(s vaultLoanScenario) {
 	sequence := f.env.Seq(f.owner)
 	broker := lending.NewLoanBrokerSet(f.owner.Address, f.vaultID)
 	broker.CoverRateMinimum, broker.CoverRateLiquidation = &s.coverRateMinimum, &s.coverRateLiquidation
+	broker.ManagementFeeRate = &s.managementFeeRate
 	jtx.RequireTxSuccess(f.t, f.env.Submit(broker))
 	f.brokerID, f.brokerKey = brokerID(f.owner, sequence), keylet.LoanBroker(f.owner.AccountID(), sequence)
 	if s.cover != 0 {

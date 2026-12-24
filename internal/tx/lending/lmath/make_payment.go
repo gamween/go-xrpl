@@ -280,7 +280,14 @@ func LoanMakePayment(rules Rules, asset Asset, now uint32, loan *LoanAccount, ma
 	totalParts := newParts(loan.PrincipalOutstanding)
 	totalPaid := zeroLike(loan.PrincipalOutstanding)
 	numPayments := 0
+	fitsWith := func(next N) bool {
+		return !rules.FixLendingProtocolV1_2 || fitsAtLoanScale(asset, totalPaid.AddRounded(next, state.RoundUpward), loanScale)
+	}
 	for amount.Cmp(totalPaid.Add(periodic.TotalDue)) >= 0 && loan.PaymentRemaining > 0 && numPayments < protocol.LoanMaximumPaymentsPerTransaction {
+		// The first instalment is always paid.
+		if numPayments > 0 && !fitsWith(periodic.TotalDue) {
+			break
+		}
 		totalPaid = totalPaid.Add(periodic.TotalDue)
 		p := doPayment(periodic, loan)
 		totalParts.add(p)
@@ -309,7 +316,7 @@ func LoanMakePayment(rules Rules, asset Asset, now uint32, loan *LoanAccount, ma
 		if rules.FixCleanup3_2_0 {
 			overpayment = roundToAsset(asset, overpaymentRaw, loanScale, state.RoundDownward)
 		}
-		if !rules.FixCleanup3_2_0 || gtZero(overpayment) {
+		if (!rules.FixCleanup3_2_0 || gtZero(overpayment)) && fitsWith(overpayment) {
 			overpaymentComponents := computeOverpaymentComponents(rules, asset, loanScale, overpayment, loan.OverpaymentInterestRate, loan.OverpaymentFee, managementFeeRate)
 			if gtZero(overpaymentComponents.TrackedPrincipalDelta) {
 				oParts, ok, err := doOverpayment(rules, asset, loanScale, overpaymentComponents, loan, periodicRate, loan.PaymentRemaining, managementFeeRate)

@@ -274,6 +274,35 @@ func CheckLoanGuards(asset Asset, principalRequested N, expectInterest bool, pay
 	return ter.TesSUCCESS
 }
 
+// FixedFees are the fees a LoanSet adds to the payments of its loan.
+type FixedFees struct {
+	Service, Late, Close N
+	CloseInterestRate    uint32
+}
+
+// FixedFeesFit reports whether the fixed fees keep the largest late and full payments exact at the loan scale.
+func FixedFeesFit(asset Asset, principalRequested N, paymentTotal uint32, properties LoanProperties, fees FixedFees) bool {
+	const up = state.RoundUpward
+	fits := func(total N) bool { return fitsAtLoanScale(asset, total, properties.LoanScale) }
+
+	if !fees.Service.IsZero() || !fees.Late.IsZero() {
+		largestInstalment := roundPeriodicPayment(asset, properties.PeriodicPayment, properties.LoanScale)
+		if paymentTotal != 1 {
+			// The last of several instalments can be one unit larger.
+			largestInstalment = largestInstalment.AddRounded(numLike(largestInstalment, 1, properties.LoanScale), up)
+		}
+		if !fits(largestInstalment.AddRounded(fees.Service, up).AddRounded(fees.Late, up)) {
+			return false
+		}
+	}
+	// A single instalment cannot be paid in full, so its close fee is never charged.
+	if fees.Close.IsZero() || paymentTotal == 1 {
+		return true
+	}
+	closeInterest := TenthBipsOfValueRounded(principalRequested, fees.CloseInterestRate, up)
+	return fits(principalRequested.AddRounded(closeInterest, up).AddRounded(fees.Close, up))
+}
+
 // computeOverpaymentComponents computes the payment components for an overpayment
 // (rippled computeOverpaymentComponents, eqs. 20-22).
 func computeOverpaymentComponents(rules Rules, asset Asset, loanScale int, overpayment N, overpaymentInterestRate, overpaymentFeeRate, managementFeeRate uint32) ExtendedPaymentComponents {
