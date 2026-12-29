@@ -18,7 +18,8 @@ func (e *Engine) OnProposal(proposal *consensus.Proposal, originPeer uint64) err
 	}
 
 	e.mu.Lock()
-	defer e.mu.Unlock()
+	e.deferPostUnlock++
+	defer e.unlockAndRunPending()
 	e.purgePendingTrustLocked()
 
 	// A proposal carrying our own validator identity — a duplicate-key
@@ -274,7 +275,8 @@ func validationDispositionStatus(status valStatus) consensus.ValidationStatus {
 // OnTxSet handles receiving a transaction set we requested.
 func (e *Engine) OnTxSet(id consensus.TxSetID, txs [][]byte) error {
 	e.mu.Lock()
-	defer e.mu.Unlock()
+	e.deferPostUnlock++
+	defer e.unlockAndRunPending()
 
 	txSet, err := e.adaptor.BuildTxSet(txs)
 	if err != nil {
@@ -359,6 +361,7 @@ func (e *Engine) createDisputesAgainst(peerTxSet consensus.TxSet) {
 		}
 		dispute := e.disputeTracker.createDispute(txID, blob, true)
 		e.seedDisputeVotes(dispute.TxID)
+		e.enqueueDisputedTransactionShareLocked(dispute)
 	}
 
 	// txs only in peer's set: seed ourVote=false.
@@ -376,7 +379,24 @@ func (e *Engine) createDisputesAgainst(peerTxSet consensus.TxSet) {
 		}
 		dispute := e.disputeTracker.createDispute(txID, blob, false)
 		e.seedDisputeVotes(dispute.TxID)
+		e.enqueueDisputedTransactionShareLocked(dispute)
 	}
+}
+
+type disputedTransactionSharer interface {
+	ShareDisputedTransaction(hash [32]byte, blob []byte)
+}
+
+func (e *Engine) enqueueDisputedTransactionShareLocked(dispute *consensus.DisputedTx) {
+	sharer, ok := e.adaptor.(disputedTransactionSharer)
+	if !ok || len(dispute.Tx) == 0 {
+		return
+	}
+	// createDispute owns an immutable copy of the transaction.
+	hash, blob := dispute.TxID, dispute.Tx
+	e.pendingPostUnlock = append(e.pendingPostUnlock, func() {
+		sharer.ShareDisputedTransaction(hash, blob)
+	})
 }
 
 // seedDisputeVotes records each known peer's vote on a new dispute from
@@ -404,12 +424,7 @@ func (e *Engine) seedDisputeVotes(txID consensus.TxID) {
 func (e *Engine) TrySwitchToLedger(id consensus.LedgerID) (consensus.LedgerSwitchResult, error) {
 	e.mu.Lock()
 	e.deferPostUnlock++
-	defer func() {
-		e.deferPostUnlock--
-		pending := e.takePendingPostUnlockLocked()
-		e.mu.Unlock()
-		runPostUnlock(pending)
-	}()
+	defer e.unlockAndRunPending()
 
 	exactRecoveryTarget := e.mode == consensus.ModeWrongLedger && id == e.wrongLedgerID
 	networkPreferred := e.prevLedger != nil && e.getNetworkLedger() == id
@@ -498,9 +513,7 @@ func (e *Engine) switchToLedgerLocked(id consensus.LedgerID, l consensus.Ledger)
 	return e.switchToLedgerStateLocked(id, l)
 }
 
-// switchToLedgerStateLocked applies the engine half of a preferred-ledger
-// transition after the adaptor's detached service publication has succeeded.
-// The caller must have already performed all eligibility checks under e.mu.
+// The caller has already checked the target's eligibility under e.mu.
 func (e *Engine) switchToLedgerStateLocked(id consensus.LedgerID, l consensus.Ledger) bool {
 	return e.switchToLedgerStateLockedWithNotification(id, l, false, nil)
 }
@@ -537,8 +550,8 @@ func (e *Engine) switchToLedgerStateLockedWithNotification(
 	}
 
 	lID := l.ID()
-	slog.Info("Acquired missing ledger, restarting round",
-		"seq", l.Seq(), "hash", fmt.Sprintf("%x", lID[:8]))
+	slog.Info("Switching to network ledger",
+		"t", "consensus", "event", "switch-lcl", "seq", l.Seq(), "hash", fmt.Sprintf("%x", lID[:8]))
 	previousLedger := e.prevLedger
 	previousWrongLedgerID := e.wrongLedgerID
 	e.prevLedger = l

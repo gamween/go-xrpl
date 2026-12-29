@@ -127,11 +127,6 @@ func (e *Engine) acceptLedger(result consensus.Result) {
 		}
 	}
 
-	// prevRoundTime must exclude LCL build time (rippled ConsensusParms.h:
-	// "Does not include the time to build the LCL"); capture both durations
-	// before the off-lock apply so the converge-percent divisor and abandon
-	// clamp track convergence, not the apply.
-	roundTime := e.now().Sub(e.roundStartTime)
 	roundDuration := e.now().Sub(e.state.StartTime)
 	// disputedNoTxs returns detached blobs; work keeps that snapshot while
 	// the ledger is built after e.mu is released.
@@ -156,7 +151,7 @@ func (e *Engine) acceptLedger(result consensus.Result) {
 		closeTimeCorrect: closeTimeCorrect,
 		resolution:       resolution,
 		disputedNoTxs:    disputedNoTxs,
-		roundTime:        roundTime,
+		roundTime:        e.currentRoundTime,
 		roundDuration:    roundDuration,
 	}
 	e.buildInProgress = true
@@ -204,6 +199,7 @@ func (e *Engine) buildAcceptedLedger(work ledgerAcceptWork) (consensus.Ledger, e
 		work.closeTime,
 		work.closeTimeCorrect,
 		work.disputedNoTxs,
+		work.roundTime,
 	)
 	if err != nil {
 		return nil, err
@@ -548,7 +544,7 @@ func (e *Engine) updateCloseTimePosition() {
 		participants++
 	}
 
-	neededWeight := e.closeTime.neededWeight(e.convergePercent(), e.parms)
+	neededWeight := e.closeTime.neededWeight(e.lastConvergePercent, e.parms)
 	threshVote := participantsNeeded(participants, neededWeight)
 	threshConsensus := participantsNeeded(participants, 75) // avCT_CONSENSUS_PCT
 
@@ -573,7 +569,7 @@ func (e *Engine) updateCloseTimePosition() {
 		"event", "ct-avalanche",
 		"seq", e.state.Round.Seq,
 		"mode", e.mode.String(),
-		"converge_pct", e.convergePercent(),
+		"converge_pct", e.lastConvergePercent,
 		"avalanche_state", e.closeTime.stateName(),
 		"needed_weight", neededWeight,
 		"thresh_vote", threshVote,
@@ -611,10 +607,9 @@ func (e *Engine) updateCloseTimePosition() {
 
 // convergePercent returns establish-phase progress as a percentage of the
 // previous round time (min 5s).
-func (e *Engine) convergePercent() int {
-	elapsed := e.now().Sub(e.roundStartTime)
+func (e *Engine) convergePercent(elapsed time.Duration) int {
 	prevRound := max(e.prevRoundTime, avMinConsensusTime)
-	return int(elapsed * 100 / prevRound)
+	return int(elapsed.Milliseconds() * 100 / prevRound.Milliseconds())
 }
 
 func (e *Engine) determineCloseTime() time.Time {
@@ -777,7 +772,7 @@ func (e *Engine) sendValidation(ledger consensus.Ledger) {
 	// ledgers; only set when we produced a proposal (observers omit it).
 	if e.ourTxSet != nil {
 		setID := e.ourTxSet.ID()
-		copy(validation.ConsensusHash[:], setID[:])
+		validation.SetConsensusHash([32]byte(setID))
 	}
 
 	// ValidatedHash is HardenedValidations-only (pre-HV peers reject it as

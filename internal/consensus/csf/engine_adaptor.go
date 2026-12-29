@@ -1071,6 +1071,7 @@ func (p *Peer) BuildLedger(
 	closeTime time.Time,
 	closeTimeCorrect bool,
 	_ [][]byte,
+	_ time.Duration,
 ) (consensus.Ledger, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -1296,7 +1297,7 @@ func (p *Peer) IsUNLBlocked() bool {
 	return false
 }
 
-func (p *Peer) RefreshUNLState() {}
+func (p *Peer) RefreshUNLState() func() { return nil }
 
 func (p *Peer) GetCookie() uint64 {
 	return wirePeerID(p.ID)

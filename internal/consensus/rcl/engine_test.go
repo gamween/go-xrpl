@@ -193,7 +193,8 @@ type mockAdaptor struct {
 
 	// onRefreshUNL, when set, runs on each RefreshUNLState call so a test
 	// can model the aggregator latching the lock-down flag at round start.
-	onRefreshUNL func()
+	onRefreshUNL    func()
+	afterRefreshUNL func()
 
 	// proposableOverride lets a test pin a specific filtered set
 	// for GetProposableTxs to return, distinct from the raw pending
@@ -323,7 +324,7 @@ func (a *mockAdaptor) GetLastClosedLedger() (consensus.Ledger, error) {
 	return ledger, err
 }
 
-func (a *mockAdaptor) BuildLedger(_ context.Context, parent consensus.Ledger, txSet consensus.TxSet, closeTime time.Time, _ bool, _ [][]byte) (consensus.Ledger, error) {
+func (a *mockAdaptor) BuildLedger(_ context.Context, parent consensus.Ledger, txSet consensus.TxSet, closeTime time.Time, _ bool, _ [][]byte, _ time.Duration) (consensus.Ledger, error) {
 	a.mu.RLock()
 	hook := a.buildLedgerHook
 	buildErr := a.buildLedgerErr
@@ -562,13 +563,14 @@ func (a *mockAdaptor) IsUNLBlocked() bool {
 	return a.unlBlocked
 }
 
-func (a *mockAdaptor) RefreshUNLState() {
+func (a *mockAdaptor) RefreshUNLState() func() {
 	a.mu.RLock()
-	fn := a.onRefreshUNL
+	fn, afterUnlock := a.onRefreshUNL, a.afterRefreshUNL
 	a.mu.RUnlock()
 	if fn != nil {
 		fn()
 	}
+	return afterUnlock
 }
 
 func (a *mockAdaptor) GetCookie() uint64 {
@@ -1109,13 +1111,25 @@ func TestEngine_StartRound_UNLExpiredStandaloneSkips(t *testing.T) {
 	}
 }
 
-// TestEngine_StartRound_UNLRefreshLatchesBowOut pins the round-start trust
-// refresh wiring: startRoundLocked calls RefreshUNLState before the bow-out
-// gate, so a refresh that latches the lock-down flag makes the node bow out.
-// The mock refreshes synchronously to exercise the gate; the production
-// adaptor dispatches the refresh on a background goroutine (it can't run
-// inline under the engine lock), so a real node reacts a round or two later
-// rather than the same round.
+func TestStartRoundRunsPublisherIOAfterUnlock(t *testing.T) {
+	adaptor := newMockAdaptor()
+	engine := NewEngine(adaptor, DefaultConfig())
+	calls := 0
+	adaptor.afterRefreshUNL = func() {
+		if !engine.mu.TryLock() {
+			t.Fatal("publisher I/O ran with the engine lock held")
+		}
+		engine.mu.Unlock()
+		calls++
+	}
+	if err := engine.StartRound(consensus.RoundID{Seq: 101, ParentHash: consensus.LedgerID{1}}, true); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("publisher callback ran %d times, want once", calls)
+	}
+}
+
 func TestEngine_StartRound_UNLRefreshLatchesBowOut(t *testing.T) {
 	adaptor := newMockAdaptor()
 	adaptor.validator = true
@@ -1182,7 +1196,7 @@ func TestEngine_FirstRoundSeedsPrevRoundTime(t *testing.T) {
 	// convergePercent must divide by the seeded idle interval (15s), not the
 	// 5s avMinConsensusTime floor: 3s elapsed → 20%, not 60%.
 	now = now.Add(3 * time.Second)
-	if got := engine.convergePercent(); got != 20 {
+	if got := engine.convergePercent(now.Sub(engine.roundStartTime)); got != 20 {
 		t.Errorf("round-1 convergePercent = %d, want 20 (15s divisor, not the 5s floor)", got)
 	}
 }
@@ -2294,6 +2308,40 @@ func TestSendValidation_PopulatesLoadFee(t *testing.T) {
 	}
 }
 
+func TestSendValidation_EmitsExplicitZeroConsensusHashForEmptyTxSet(t *testing.T) {
+	adaptor := newMockAdaptor()
+	adaptor.validator = true
+	adaptor.opMode = consensus.OpModeFull
+
+	engine := NewEngine(adaptor, DefaultConfig())
+	if err := engine.Start(t.Context()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer engine.Stop()
+
+	if err := engine.StartRound(consensus.RoundID{Seq: 100, ParentHash: consensus.LedgerID{1}}, true); err != nil {
+		t.Fatalf("StartRound: %v", err)
+	}
+
+	engine.mu.Lock()
+	engine.ourTxSet = &mockTxSet{}
+	engine.sendValidation(&mockLedger{id: consensus.LedgerID{0xAB}, seq: 101})
+	engine.mu.Unlock()
+
+	adaptor.mu.RLock()
+	defer adaptor.mu.RUnlock()
+	if len(adaptor.validationsBroadcast) != 1 {
+		t.Fatalf("want one validation, got %d", len(adaptor.validationsBroadcast))
+	}
+	validation := adaptor.validationsBroadcast[0]
+	if !validation.HasConsensusHash() {
+		t.Fatal("empty local tx-set ID must emit sfConsensusHash")
+	}
+	if validation.ConsensusHash != ([32]byte{}) {
+		t.Fatalf("ConsensusHash = %x, want all-zero tx-set ID", validation.ConsensusHash)
+	}
+}
+
 // TestSendValidation_LegacyFeeTriple verifies the pre-XRPFees path:
 // postXRPFees=false must populate the UINT triple and leave the
 // AMOUNT triple zero — mirroring FeeVoteImpl.cpp:120-192's hard
@@ -3161,7 +3209,7 @@ func TestConsensus_PrevProposersPause(t *testing.T) {
 
 	// roundTime past MIN_CONSENSUS but well below prevRoundTime + MIN.
 	roundTime := config.Timing.LedgerMinConsensus + 100*time.Millisecond
-	state := engine.checkConsensusState(roundTime, 4, 4)
+	state, _ := engine.checkConsensusState(roundTime, 4, 4)
 	if state != consensusStateNo {
 		t.Fatalf("expected consensusStateNo (3/4 pause), got %v", state)
 	}
@@ -3169,7 +3217,7 @@ func TestConsensus_PrevProposersPause(t *testing.T) {
 	// Once roundTime clears prevRoundTime + MIN_CONSENSUS, the gate
 	// releases and the same tally yields Yes.
 	roundTime = engine.prevRoundTime + config.Timing.LedgerMinConsensus + time.Second
-	state = engine.checkConsensusState(roundTime, 4, 4)
+	state, _ = engine.checkConsensusState(roundTime, 4, 4)
 	if state != consensusStateYes {
 		t.Fatalf("expected consensusStateYes once 3/4 gate clears, got %v", state)
 	}
@@ -3232,7 +3280,7 @@ func TestCheckConsensusState(t *testing.T) {
 
 	t.Run("1 too soon → No", func(t *testing.T) {
 		e := newEngine()
-		got := e.checkConsensusState(e.timing.LedgerMinConsensus, 10, 10)
+		got, _ := e.checkConsensusState(e.timing.LedgerMinConsensus, 10, 10)
 		if got != consensusStateNo {
 			t.Fatalf("got %v, want consensusStateNo", got)
 		}
@@ -3244,7 +3292,7 @@ func TestCheckConsensusState(t *testing.T) {
 		e.prevRoundTime = 5 * time.Second
 		// 4 < 8*3/4=6, and roundTime < prevRoundTime+MinConsensus.
 		roundTime := e.timing.LedgerMinConsensus + 100*time.Millisecond
-		got := e.checkConsensusState(roundTime, 4, 4)
+		got, _ := e.checkConsensusState(roundTime, 4, 4)
 		if got != consensusStateNo {
 			t.Fatalf("got %v, want consensusStateNo (3/4 pause)", got)
 		}
@@ -3253,7 +3301,7 @@ func TestCheckConsensusState(t *testing.T) {
 	t.Run("3 majority agreement → Yes", func(t *testing.T) {
 		e := newEngine()
 		roundTime := e.timing.LedgerMinConsensus + time.Second
-		got := e.checkConsensusState(roundTime, 8, 10)
+		got, _ := e.checkConsensusState(roundTime, 8, 10)
 		if got != consensusStateYes {
 			t.Fatalf("got %v, want consensusStateYes", got)
 		}
@@ -3266,6 +3314,8 @@ func TestCheckConsensusState(t *testing.T) {
 		prev := &mockLedger{id: consensus.LedgerID{0x10}, seq: 100}
 		e.prevLedger = prev
 		vt := NewValidationTracker(3)
+		now := time.Unix(1_800_000_000, 0).UTC()
+		vt.SetNow(func() time.Time { return now })
 		for i := range 4 {
 			nodeID := consensus.NodeID{byte(0xA0 + i)}
 			vt.trusted[nodeID] = true
@@ -3273,13 +3323,15 @@ func TestCheckConsensusState(t *testing.T) {
 				NodeID:    nodeID,
 				LedgerSeq: prev.Seq() + 1,
 				Full:      true,
+				SignTime:  now,
+				SeenTime:  now,
 			}
 		}
 		e.validationTracker = vt
 
 		roundTime := e.timing.LedgerMinConsensus + time.Second
 		// agree*100/4 = 25% < 80% → fail Yes; finished=4*100/4=100% → MovedOn.
-		got := e.checkConsensusState(roundTime, 1, 4)
+		got, _ := e.checkConsensusState(roundTime, 1, 4)
 		if got != consensusStateMovedOn {
 			t.Fatalf("got %v, want consensusStateMovedOn", got)
 		}
@@ -3293,7 +3345,7 @@ func TestCheckConsensusState(t *testing.T) {
 		// is 10, max=15s, abandon=120s → clamp gives 50s, then min(50s,
 		// 120s)=50s. Push roundTime well past that.
 		roundTime := 200 * time.Second
-		got := e.checkConsensusState(roundTime, 1, 10)
+		got, _ := e.checkConsensusState(roundTime, 1, 10)
 		if got != consensusStateExpired {
 			t.Fatalf("got %v, want consensusStateExpired", got)
 		}
@@ -3304,7 +3356,7 @@ func TestCheckConsensusState(t *testing.T) {
 		// No validationTracker → MovedOn arm cannot fire.
 		// roundTime past LedgerMinConsensus but well below abandon clamp.
 		roundTime := e.timing.LedgerMinConsensus + time.Second
-		got := e.checkConsensusState(roundTime, 1, 10)
+		got, _ := e.checkConsensusState(roundTime, 1, 10)
 		if got != consensusStateNo {
 			t.Fatalf("got %v, want consensusStateNo (default fallthrough)", got)
 		}
@@ -3320,7 +3372,7 @@ func TestCheckConsensusState(t *testing.T) {
 		e.setMode(consensus.ModeProposing)
 		roundTime := e.timing.LedgerMinConsensus + time.Second
 		// (3+self)/(4+self) = 4/5 = 80% ≥ 80 → Yes.
-		got := e.checkConsensusState(roundTime, 3, 4)
+		got, _ := e.checkConsensusState(roundTime, 3, 4)
 		if got != consensusStateYes {
 			t.Fatalf("got %v, want Yes (4/5=80%% with self)", got)
 		}
@@ -3335,7 +3387,7 @@ func TestCheckConsensusState(t *testing.T) {
 		e.prevProposers = 8
 		e.prevRoundTime = 5 * time.Second
 		roundTime := e.timing.LedgerMinConsensus + 100*time.Millisecond
-		got := e.checkConsensusState(roundTime, 5, 5)
+		got, _ := e.checkConsensusState(roundTime, 5, 5)
 		if got != consensusStateNo {
 			t.Fatalf("got %v, want No (5 < 8*3/4=6 straggler pause, self excluded)", got)
 		}
@@ -4241,9 +4293,6 @@ func TestShouldPause_AheadAndLaggards(t *testing.T) {
 	engine.StartRound(round, true)
 
 	engine.mu.Lock()
-	// Mark this node as having previously emitted a validation so the
-	// bootstrap early-out in shouldPause doesn't fire.
-	engine.ourLastValidatedSeq = 9
 	// Anchor our prev at seq=12 (ahead of validated tip by 3) and put
 	// the engine in establish to mirror the phaseEstablish entry state.
 	engine.prevLedger = &mockLedger{id: consensus.LedgerID{0x0c}, seq: 12, closeTime: time.Now()}
@@ -4286,10 +4335,11 @@ func TestShouldPause_BootstrapEarlyOut(t *testing.T) {
 	engine.StartRound(round, true)
 
 	engine.mu.Lock()
-	// ourLastValidatedSeq stays at zero (no prior validation) — the
-	// bootstrap gate must short-circuit shouldPause to false even when
-	// the trivial ahead/validator conditions would otherwise match.
-	engine.ourLastValidatedSeq = 0
+	engine.ourLastValidatedSeq = 4
+	engine.validationTracker.setTrusted([]consensus.NodeID{adaptor.nodeID})
+	engine.validationTracker.Add(&consensus.Validation{
+		NodeID: adaptor.nodeID, LedgerID: consensus.LedgerID{4}, LedgerSeq: 4, SignTime: adaptor.Now(), SeenTime: adaptor.Now(),
+	})
 	engine.prevLedger = &mockLedger{id: consensus.LedgerID{0x05}, seq: 5, closeTime: time.Now()}
 	paused := engine.shouldPause(0)
 	engine.mu.Unlock()
@@ -4533,6 +4583,7 @@ func TestShouldPause_StaleValidationCountsAsOffline(t *testing.T) {
 	now := adaptor.Now()
 	if engine.validationTracker != nil {
 		engine.validationTracker.setTrusted([]consensus.NodeID{adaptor.nodeID, peerA, peerB})
+		engine.validationTracker.Add(makeTrustedValidation(adaptor.nodeID, engine.prevLedger.ID(), 10, now))
 		// Peer A: fresh validation at our prev (seq=10) → current,
 		// not a laggard with strict-less-than.
 		engine.validationTracker.Add(&consensus.Validation{NodeID: peerA, LedgerID: consensus.LedgerID{0x0a}, LedgerSeq: 10, Full: true, SignTime: now, SeenTime: now})

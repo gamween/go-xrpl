@@ -806,7 +806,7 @@ func decodeMPTID(s string) ([24]byte, bool) {
 func sendAssetFromVault(ctx *tx.ApplyContext, vaultAccountID, dstID [20]byte, asset tx.Asset, assetsN state.XRPLNumber) ter.Result {
 	if isNativeAsset(asset) {
 		drops := uint64(assetsN.ToInt64WithMode(state.RoundTowardsZero))
-		// Rewriting the accounts would record a zero balance change, which ValidVault refuses.
+		// Writing the accounts back unchanged would count as a zero vault payment in ValidVault.
 		if drops == 0 {
 			return ter.TesSUCCESS
 		}

@@ -115,6 +115,8 @@ func (o *Overlay) connectReservedContext(connectCtx context.Context, addr string
 	peerID := PeerID(o.nextID.Add(1))
 	peer := newPeer(peerID, endpoint, false, o.identity, o.peerIntake())
 	peer.handshakeCfg = o.handshakeConfigFor()
+	peer.maxUnknownTime = o.cfg.MaxUnknownTime
+	peer.maxDivergedTime = o.cfg.MaxDivergedTime
 	peer.onRedirect = func(peerIPs []string) {
 		o.ingestRedirectEndpoints(peerIPs, peerID)
 	}
@@ -192,6 +194,9 @@ func (o *Overlay) connectReservedContext(connectCtx context.Context, addr string
 		if err != nil {
 			slog.Info("Peer run ended", "t", "Overlay", "addr", addr, "err", err)
 			o.notePeerRunEnded(err)
+		}
+		if errors.Is(err, ErrPeerNotUseful) {
+			o.onPeerFailed(Event{Endpoint: endpoint})
 		}
 		o.removePeer(peerID)
 	}()
@@ -867,6 +872,7 @@ func (o *Overlay) peerIntake() peerIntake {
 		acquisitionEvents:      o.acquisitionEvents,
 		manifestMessages:       o.manifestMessages,
 		manifestEnqueue:        o.enqueueManifest,
+		prepareStatus:          o.prepareStatusChange,
 		inboundReadBudget:      o.inboundReadBudget,
 		manifestSpoolDir:       o.manifestSpoolDir,
 		manifestPayloadLimit:   o.cfg.MaxManifestPayload,

@@ -177,10 +177,7 @@ type Engine struct {
 
 	firstRound bool
 
-	// lastConvergePercent retains convergePercent() from the last
-	// phaseEstablish tick (reset at round start) so consensus_info reports a
-	// meaningful value between rounds. The live convergePercent() still
-	// drives establish-phase avalanche logic.
+	// lastConvergePercent is the progress used for all votes on this tick.
 	lastConvergePercent int
 	// currentRoundTime is the establish-phase round time from the last
 	// phaseEstablish tick, frozen at consensus so consensus_info reports the
@@ -349,14 +346,13 @@ func (e *Engine) refreshValidationConfigDeferredLocked() int {
 
 // refreshUNLStateDeferredLocked requires e.mu and an active post-unlock scope.
 func (e *Engine) refreshUNLStateDeferredLocked() {
-	tracker := e.validationTracker
-	if tracker == nil {
-		e.adaptor.RefreshUNLState()
-		return
+	if tracker := e.validationTracker; tracker != nil {
+		tracker.beginFinalityDeferral()
+		e.pendingPostUnlock = append(e.pendingPostUnlock, tracker.endFinalityDeferral)
 	}
-	tracker.beginFinalityDeferral()
-	e.adaptor.RefreshUNLState()
-	e.pendingPostUnlock = append(e.pendingPostUnlock, tracker.endFinalityDeferral)
+	if afterUnlock := e.adaptor.RefreshUNLState(); afterUnlock != nil {
+		e.pendingPostUnlock = append(e.pendingPostUnlock, afterUnlock)
+	}
 }
 
 var _ consensus.EngineTerminal = (*Engine)(nil)
@@ -407,13 +403,17 @@ func (e *Engine) broadcastProposal(p *consensus.Proposal) {
 }
 
 // enqueueValidationBroadcastLocked stages a validation to be broadcast
-// after e.mu is released. Caller must hold e.mu.
+// after e.mu is released. Caller must hold e.mu. With no deferred scope, it
+// temporarily releases e.mu so reliable event admission cannot block an
+// engine callback that re-enters the engine.
 func (e *Engine) enqueueValidationBroadcastLocked(v *consensus.Validation) {
 	if v == nil {
 		return
 	}
 	if e.deferPostUnlock == 0 {
+		e.mu.Unlock()
 		e.broadcastValidation(v)
+		e.mu.Lock()
 		return
 	}
 	e.pendingValidationBroadcasts = append(e.pendingValidationBroadcasts, v)
@@ -452,21 +452,32 @@ func (e *Engine) enqueuePreferredLedgerSwitchedLocked(
 // broadcastValidation emits our own validation, logging on failure. Like
 // broadcastProposal, a silent drop is a liveness-critical invisible bow-out.
 func (e *Engine) broadcastValidation(v *consensus.Validation) {
-	if v != nil {
-		if networkID, conflict := e.authenticatedQuorumConflict(v.LedgerID, v.LedgerSeq); conflict {
-			slog.Warn("suppressing stale validation broadcast",
-				"t", "consensus",
-				"event", "stale-validation-broadcast",
-				"seq", v.LedgerSeq,
-				"built_hash", fmt.Sprintf("%x", v.LedgerID[:8]),
-				"quorum_hash", fmt.Sprintf("%x", networkID[:8]),
-			)
-			return
-		}
+	if networkID, conflict := e.authenticatedQuorumConflict(v.LedgerID, v.LedgerSeq); conflict {
+		slog.Warn("suppressing stale validation broadcast",
+			"t", "consensus",
+			"event", "stale-validation-broadcast",
+			"seq", v.LedgerSeq,
+			"built_hash", fmt.Sprintf("%x", v.LedgerID[:8]),
+			"quorum_hash", fmt.Sprintf("%x", networkID[:8]),
+		)
+		return
 	}
 	if err := e.adaptor.BroadcastValidation(v); err != nil {
 		slog.Warn("failed to broadcast own validation", "t", "consensus", "err", err)
+		return
 	}
+	e.eventBus.PublishReliable(&consensus.ValidationReceivedEvent{
+		Validation: v,
+		Trusted:    e.adaptor.IsTrusted(v.NodeID),
+		Timestamp:  e.adaptor.Now(),
+	})
+}
+
+func (e *Engine) unlockAndRunPending() {
+	e.deferPostUnlock--
+	pending := e.takePendingPostUnlockLocked()
+	e.mu.Unlock()
+	runPostUnlock(pending)
 }
 
 // takePendingPostUnlockLocked drains the queued post-lock closures.
@@ -989,35 +1000,37 @@ func (e *Engine) startRoundPreparedLocked(
 	_ = e.startRoundLockedWithPreferredNotification(round, proposing, recovering, true, preparation)
 }
 
-// startRoundLockedWithPreferredNotification is the shared round-start body;
-// caller must hold e.mu. A prepared preferred switch uses the notify-only
-// post-unlock callback while the synchronous compatibility path invokes the
-// adaptor callback in its original position and propagates its error.
+// A synchronous switch can still fail. Keep the old position until it succeeds.
 func (e *Engine) startRoundLockedWithPreferredNotification(
 	round consensus.RoundID,
 	proposing, recovering, prepared bool,
 	preparation consensus.PreferredLedgerPreparation,
 ) error {
+	if recovering && e.prevLedger != nil {
+		if !prepared {
+			if err := e.adaptor.OnLedgerSwitched(e.prevLedger); err != nil {
+				return fmt.Errorf("switch ledger: %w", err)
+			}
+		}
+		e.leaveConsensusLocked()
+		if prepared {
+			e.enqueuePreferredLedgerSwitchedLocked(e.prevLedger, preparation)
+		}
+	}
+
 	// First round after boot has no prior round to measure; seed prevRoundTime
 	// to the idle interval so round-1 convergePercent uses the 15s divisor, not
 	// the 5s floor (else avalanche state escalates ~3x faster than rippled).
 	if e.firstRound {
-		e.prevRoundTime = e.timing.LedgerIdleInterval
+		e.prevRoundTime = e.timing.LedgerIdleInterval.Truncate(time.Millisecond)
 		e.firstRound = false
 	}
 
+	// NegativeUNL deltas and proposal replay must use this round's trusted set.
+	e.refreshUNLStateDeferredLocked()
+
 	// Before the mode switch so it runs in every mode (preStartRound parity).
 	e.driveNegativeUNLNewValidatorsLocked()
-
-	// A recovery restart means we just jumped to a different LCL — tell peers
-	// via SWITCHED_LEDGER so their tallies drop our abandoned ledger.
-	if recovering && e.prevLedger != nil {
-		if prepared {
-			e.enqueuePreferredLedgerSwitchedLocked(e.prevLedger, preparation)
-		} else if err := e.adaptor.OnLedgerSwitched(e.prevLedger); err != nil {
-			return fmt.Errorf("switch ledger: %w", err)
-		}
-	}
 
 	// Carry our observed close time across normal round boundaries. A recovery
 	// switch restarts the current round internally and must retain the existing
@@ -1032,13 +1045,7 @@ func (e *Engine) startRoundLockedWithPreferredNotification(
 		}
 	}
 
-	// Kick off a trust-view refresh so the bow-out reacts to an expiring list
-	// within a round or two rather than only on the aggregator's 30s tick
-	// (rippled recomputes via updateTrusted at every ledger close).
-	e.refreshUNLStateDeferredLocked()
-	// RefreshUNLState may synchronously publish a trust-change callback in
-	// tests and lightweight adaptors. Apply its queued removals before the
-	// round resets or replays any buffered proposal state.
+	// Apply queued removals before the round resets or replays buffered proposals.
 	e.purgePendingTrustLocked()
 
 	// Voluntary bow-out: an expired validator list means our trust view is

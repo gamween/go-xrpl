@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"context"
+	"time"
 
 	"github.com/LeJamon/go-xrpl/internal/rpc/types"
 )
@@ -9,7 +10,7 @@ import (
 // LedgerServiceAdapter adapts the ledger service to the RPC LedgerService interface
 type LedgerServiceAdapter struct {
 	svc           Backend
-	txBroadcaster func(txBlob []byte) // called after successful submit to relay tx to peers
+	txBroadcaster func(hash [32]byte, txBlob []byte, queued bool) bool
 }
 
 var _ types.LedgerService = (*LedgerServiceAdapter)(nil)
@@ -24,7 +25,7 @@ var _ types.TxTablesProvider = (*LedgerServiceAdapter)(nil)
 var _ types.RangedTransactionLookup = (*LedgerServiceAdapter)(nil)
 var _ types.LedgerContextReader = (*LedgerServiceAdapter)(nil)
 var _ types.LedgerViewSource = (*LedgerServiceAdapter)(nil)
-var _ types.OpenLedgerViewSource = (*LedgerServiceAdapter)(nil)
+var _ types.LedgerShortcutSource = (*LedgerServiceAdapter)(nil)
 var _ types.TransactionRulesSource = (*LedgerServiceAdapter)(nil)
 
 // NewLedgerServiceAdapter creates a new adapter
@@ -36,8 +37,7 @@ func NewLedgerServiceAdapter(svc Backend) *LedgerServiceAdapter {
 }
 
 // SetTxBroadcaster sets the callback for relaying submitted transactions to P2P peers.
-// Called during server startup once the overlay is available.
-func (a *LedgerServiceAdapter) SetTxBroadcaster(fn func(txBlob []byte)) {
+func (a *LedgerServiceAdapter) SetTxBroadcaster(fn func(hash [32]byte, txBlob []byte, queued bool) bool) {
 	a.txBroadcaster = fn
 }
 
@@ -54,6 +54,10 @@ func (a *LedgerServiceAdapter) GetClosedLedgerIndex() uint32 {
 // GetValidatedLedgerIndex returns the highest validated ledger index
 func (a *LedgerServiceAdapter) GetValidatedLedgerIndex() uint32 {
 	return a.svc.GetValidatedLedgerIndex()
+}
+
+func (a *LedgerServiceAdapter) GetValidatedLedgerAge() time.Duration {
+	return a.svc.GetValidatedLedgerAge()
 }
 
 // AcceptLedger closes the current open ledger (standalone mode only)

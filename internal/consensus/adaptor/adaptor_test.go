@@ -106,10 +106,9 @@ func TestComputeQuorum(t *testing.T) {
 		{"five_validators_four_negunl", 5, 4, 3},         // max(ceil(0.8*1),ceil(0.6*5))  = max(1,3)  = 3
 		{"twenty_validators_ten_negunl", 20, 10, 12},     // max(ceil(0.8*10),ceil(0.6*20)) = max(8,12) = 12
 		{"hundred_validators_forty_negunl", 100, 40, 60}, // max(ceil(0.8*60),ceil(0.6*100)) = max(48,60) = 60
-		// Edge: all trusted on negUNL → unreachable quorum.
-		{"all_disabled", 5, 5, math.MaxInt},
-		// More disabled than trusted (shouldn't happen but must be safe)
-		{"over_disabled", 5, 7, math.MaxInt},
+		{"one_disabled_of_one", 1, 1, 1},
+		{"all_disabled", 5, 5, 3},
+		{"over_disabled", 5, 7, 3},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1032,10 +1031,51 @@ func TestAdaptorBuildLedger(t *testing.T) {
 	txSet, err := a.BuildTxSet(nil)
 	require.NoError(t, err)
 
-	built, err := a.BuildLedger(context.Background(), lcl, txSet, time.Now(), true, nil)
+	built, err := a.BuildLedger(context.Background(), lcl, txSet, time.Now(), true, nil, 0)
 	require.NoError(t, err)
 	require.NotNil(t, built)
 	assert.Equal(t, lcl.Seq()+1, built.Seq())
+}
+
+func TestAdaptorBuildLedgerReturnsLocalLedger(t *testing.T) {
+	for name, successors := range map[string]int{"at validated tip": 1, "below validated tip": 2} {
+		t.Run(name, func(t *testing.T) {
+			a, svc := newTestAdaptorWithService(t)
+			lcl, err := a.GetLastClosedLedger()
+			require.NoError(t, err)
+			txSet, err := a.BuildTxSet(nil)
+			require.NoError(t, err)
+
+			tip := svc.GetClosedLedger()
+			for range successors {
+				tip, err = ledger.NewOpen(tip, tip.CloseTime().Add(time.Second))
+				require.NoError(t, err)
+				require.NoError(t, tip.Close(tip.CloseTime(), 0))
+			}
+			stateMap, err := tip.StateMapSnapshot()
+			require.NoError(t, err)
+			txMap, err := tip.TxMapSnapshot()
+			require.NoError(t, err)
+			h := tip.Header()
+			require.NoError(t, svc.StoreLedgerWithState(t.Context(), &h, stateMap, txMap))
+			svc.PromoteStoredValidatedLedgerAt(tip.Sequence(), tip.Hash(), tip.CloseTime())
+			require.Equal(t, tip.Hash(), svc.GetValidatedLedger().Hash())
+
+			built, err := a.BuildLedger(t.Context(), lcl, txSet, lcl.CloseTime().Add(time.Minute), true, nil, 0)
+			require.NoError(t, err)
+			require.Equal(t, lcl.Seq()+1, built.Seq())
+			require.Equal(t, lcl.ID(), built.ParentID())
+			if successors == 1 {
+				require.NotEqual(t, consensus.LedgerID(tip.Hash()), built.ID())
+				bySeq, err := svc.AdoptedLedgerBySequence(built.Seq())
+				require.NoError(t, err)
+				require.Equal(t, tip.Hash(), bySeq.Hash())
+			} else {
+				require.NotEqual(t, consensus.LedgerID(tip.ParentHash()), built.ID())
+			}
+			require.Equal(t, consensus.LedgerID(svc.GetClosedLedger().Hash()), built.ID())
+		})
+	}
 }
 
 func TestAdaptorBuildLedgerPropagatesCancellation(t *testing.T) {
@@ -1047,7 +1087,7 @@ func TestAdaptorBuildLedgerPropagatesCancellation(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = a.BuildLedger(ctx, lcl, txSet, time.Now(), true, nil)
+	_, err = a.BuildLedger(ctx, lcl, txSet, time.Now(), true, nil, 0)
 	require.ErrorIs(t, err, context.Canceled)
 	closed := a.ledgerService.GetClosedLedger()
 	require.NotNil(t, closed)
@@ -1065,18 +1105,18 @@ func TestOnLedgerSwitchedMovesCanonicalFrontierBeforeBuild(t *testing.T) {
 	frontier := preferred
 	for range 2 {
 		closeTime = closeTime.Add(2 * time.Second)
-		frontier, err = a.BuildLedger(context.Background(), frontier, txSet, closeTime, true, nil)
+		frontier, err = a.BuildLedger(context.Background(), frontier, txSet, closeTime, true, nil, 0)
 		require.NoError(t, err)
 	}
 
-	_, err = a.BuildLedger(context.Background(), preferred, txSet, closeTime.Add(2*time.Second), true, nil)
+	_, err = a.BuildLedger(context.Background(), preferred, txSet, closeTime.Add(2*time.Second), true, nil, 0)
 	require.ErrorIs(t, err, service.ErrConsensusParentMismatch)
 	assert.Equal(t, frontier.ID(), consensus.LedgerID(a.ledgerService.GetClosedLedger().Hash()))
 
 	a.OnLedgerSwitched(preferred)
 	assert.Equal(t, preferred.ID(), consensus.LedgerID(a.ledgerService.GetClosedLedger().Hash()))
 	assert.Equal(t, preferred.Seq()+1, svc.GetCurrentLedgerIndex())
-	built, err := a.BuildLedger(context.Background(), preferred, txSet, closeTime.Add(4*time.Second), true, nil)
+	built, err := a.BuildLedger(context.Background(), preferred, txSet, closeTime.Add(4*time.Second), true, nil, 0)
 	require.NoError(t, err)
 	assert.Equal(t, preferred.Seq()+1, built.Seq())
 	assert.Equal(t, preferred.ID(), built.ParentID())
